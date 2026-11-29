@@ -3556,3 +3556,53 @@ test('a source index past the sources fails only where it is used', () => {
     { line: 1, column: 0, lastColumn: null }
   );
 });
+
+test('lookups return the source URLs that sources lists', () => {
+  var consumer = new SourceMapConsumer(
+    {
+      version: 3,
+      sources: ['a.js', '../b.js', '/c.js'],
+      sourceRoot: 'src',
+      names: [],
+      mappings: 'AAAA,CCAA,CCAA',
+    },
+    'http://example.com/maps/app.js.map'
+  );
+  var sources = consumer.sources;
+  for (var column = 0; column < 3; column++) {
+    assert.strictEqual(
+      consumer.originalPositionFor({ line: 1, column: column }).source,
+      sources[column]
+    );
+  }
+  var seen = [];
+  consumer.eachMapping(function (m) {
+    seen.push(m.source);
+  });
+  assert.deepStrictEqual(seen, sources);
+});
+
+test('lookups follow a sourceRoot reassigned after construction', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    sourceRoot: 'http://x/',
+    names: [],
+    mappings: 'AAAA',
+  });
+  assert.strictEqual(
+    consumer.originalPositionFor({ line: 1, column: 0 }).source,
+    'http://x/a.js'
+  );
+  consumer.sourceRoot = 'http://other/';
+  assert.strictEqual(
+    consumer.originalPositionFor({ line: 1, column: 0 }).source,
+    'http://other/a.js'
+  );
+  var seen = [];
+  consumer.eachMapping(function (m) {
+    seen.push(m.source);
+  });
+  assert.deepStrictEqual(seen, ['http://other/a.js']);
+  assert.deepStrictEqual(consumer.sources, ['http://x/a.js']);
+});
