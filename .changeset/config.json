@@ -11,6 +11,12 @@
     }
   ],
   "commit": false,
+  "changedFilePatterns": [
+    "lib/**",
+    "source-map.js",
+    "source-map.d.ts",
+    "package.json"
+  ],
   "ignore": [],
   "fixed": [],
   "linked": [],

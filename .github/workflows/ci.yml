@@ -28,6 +28,28 @@ jobs:
           require-lockfile: true
       - run: pnpm format:check
 
+  changeset:
+    # Fails a PR that changes the published files without adding a
+    # changeset; see .changeset/README.md.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # `changeset status` diffs against the merge base with the base
+          # branch, so it needs the history of both.
+          fetch-depth: 0
+      - uses: pnpm/setup@v3
+        with:
+          # No version: pnpm/setup reads it from .nvmrc.
+          runtime: node
+          cache: true
+          require-lockfile: true
+      - run: pnpm changeset status --since="origin/$BASE_REF"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+
   coverage:
     runs-on: ubuntu-latest
     steps:

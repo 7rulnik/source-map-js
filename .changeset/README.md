@@ -1,6 +1,8 @@
 # Changesets
 
-A PR that changes what users get (a fix, a new API, a typing or package change) adds a changeset: a Markdown file in this folder that becomes its entry in `CHANGELOG.md`. Internal changes such as tests, CI, benchmarks or formatting don't need one.
+A PR that changes what users get (a fix, a new API, a typing or package change) adds a changeset: a Markdown file in this folder that becomes its entry in `CHANGELOG.md`.
+
+CI fails a PR that changes `lib/`, `source-map.js`, `source-map.d.ts` or `package.json` without a changeset (`changedFilePatterns` in `config.json`). If such a change doesn't need an entry, such as a dev dependency bump or a refactoring, add an empty changeset with `pnpm changeset --empty`. PRs that only touch other files, such as tests, CI or benchmarks, need nothing.
 
 ## Adding a changeset
 
