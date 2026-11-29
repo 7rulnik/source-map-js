@@ -243,10 +243,14 @@ var consumer = new sourceMap.SourceMapConsumer(rawSourceMapJsonData);
 #### SourceMapConsumer.prototype.ignoreList
 
 The indices into `sources` of the sources that are third-party code, in
-ascending order. It comes from the map's `ignoreList`, or `x_google_ignoreList`
-if there's no `ignoreList`, without the entries that aren't the index of a
-source. For an indexed source map, it covers the sources of every section. It's
-empty when no source is ignored.
+ascending order and without duplicates. It's empty when no source is ignored.
+
+It comes from the map's `ignoreList`. If `ignoreList` is missing or `null`, the
+deprecated `x_google_ignoreList` is read instead. Any other `ignoreList`, even
+an empty or invalid one, takes precedence. Entries that aren't the index of a
+source are left out, and so is a list that isn't an array. For an indexed
+source map, it covers the sources of every section, in the same order as
+`sources`.
 
 ```js
 consumer.sources;
@@ -520,7 +524,9 @@ Creates a new `SourceMapGenerator` from an existing `SourceMapConsumer` instance
 - `sourceMapGeneratorOptions` options that will be passed to the SourceMapGenerator constructor which used under the hood.
 
 The sources in the consumer's `ignoreList` stay ignored: the generator writes
-them to `ignoreList` too.
+them to `ignoreList` too. If the consumer has the same source more than once,
+the generator keeps one copy, which is ignored if any of them was.
+`applySourceMap()` and `SourceNode` don't keep ignored sources.
 
 ```js
 var generator = sourceMap.SourceMapGenerator.fromSourceMap(consumer, {

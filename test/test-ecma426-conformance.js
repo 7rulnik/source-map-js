@@ -143,6 +143,22 @@ test('an empty ignoreList takes precedence over x_google_ignoreList', () => {
   assert.deepEqual(map.ignoreList, []);
 });
 
+// Leniency beyond the spec: an `ignoreList` of null counts as absent. One
+// that's present but malformed doesn't fall back to x_google_ignoreList.
+test('a null ignoreList falls back to x_google_ignoreList', () => {
+  var map = new SourceMapConsumer(
+    basicMap({ ignoreList: null, x_google_ignoreList: [0] })
+  );
+  assert.deepEqual(map.ignoreList, [0]);
+});
+
+test('a malformed ignoreList does not fall back to x_google_ignoreList', () => {
+  var map = new SourceMapConsumer(
+    basicMap({ ignoreList: '0', x_google_ignoreList: [0] })
+  );
+  assert.deepEqual(map.ignoreList, []);
+});
+
 // GetOptionalListOfArrayIndexes: an entry that isn't a non-negative integer,
 // or a list that isn't an array, is an optional error. Without the error, the
 // entry or the list is left out. An index past the end of `sources` matches

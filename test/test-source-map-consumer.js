@@ -2627,3 +2627,52 @@ test('ignoreList survives SourceMapConsumer.fromSourceMap', () => {
   assert.deepEqual(consumer.sources, ['app.js', 'vendor.js']);
   assert.deepEqual(consumer.ignoreList, [1]);
 });
+
+test('ignoreList does not change the input list', () => {
+  var input = [2, 0, 2];
+  var map = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js', 'b.js', 'c.js'],
+    names: [],
+    mappings: '',
+    ignoreList: input,
+  });
+  assert.deepEqual(map.ignoreList, [0, 2]);
+  assert.deepEqual(input, [2, 0, 2]);
+});
+
+test('ignoreList of an indexed map keeps a flag per section for a repeated source', () => {
+  var map = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['x.js'],
+          names: [],
+          mappings: 'AAAA',
+          ignoreList: [0],
+        },
+      },
+      {
+        offset: { line: 1, column: 0 },
+        map: { version: 3, sources: ['x.js'], names: [], mappings: 'AAAA' },
+      },
+    ],
+  });
+  assert.deepEqual(map.sources, ['x.js', 'x.js']);
+  assert.deepEqual(map.ignoreList, [0]);
+});
+
+test('SourceMapConsumer.fromSourceMap accepts a generator without ignoreList support', () => {
+  // Such as one from a version of source-map-js before ignoreList.
+  var generator = new SourceMapGenerator();
+  generator.addMapping({
+    source: 'a.js',
+    original: { line: 1, column: 0 },
+    generated: { line: 1, column: 0 },
+  });
+  generator._generateIgnoreList = undefined;
+  assert.deepEqual(SourceMapConsumer.fromSourceMap(generator).ignoreList, []);
+});
