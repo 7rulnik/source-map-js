@@ -303,13 +303,13 @@ test('.fromSourceMap with multiple sources where mappings refers only to single 
   );
 });
 
-// .fromSourceMap() throws "Cannot read properties of undefined (reading
-// 'replace')" for an indexed map's consumer: it checks `sourceRoot !== null`,
-// but IndexedSourceMapConsumer has no sourceRoot, so util.relative() gets
-// undefined. With that fixed, a source without content still throws
-// '"b.js" is not in the SourceMap.': unlike BasicSourceMapConsumer's,
-// IndexedSourceMapConsumer#sourceContentFor() throws for it unless asked to
-// return null.
+// .fromSourceMap() used to throw "Cannot read properties of undefined
+// (reading 'replace')" for an indexed map's consumer: it checked
+// `sourceRoot !== null`, but IndexedSourceMapConsumer has no sourceRoot, so
+// util.relative() got undefined. With that fixed, a source without content
+// still threw '"b.js" is not in the SourceMap.': unlike
+// BasicSourceMapConsumer's, IndexedSourceMapConsumer#sourceContentFor()
+// throws for it unless asked to return null.
 function indexedMapForGenerator(sectionB) {
   return {
     version: 3,
@@ -350,33 +350,82 @@ function mappingsOf(consumer) {
   return mappings;
 }
 
-test('.fromSourceMap with an indexed map', { todo: true }, () => {
+test('.fromSourceMap with an indexed map', () => {
   var consumer = new SourceMapConsumer(
     indexedMapForGenerator({ sourcesContent: ['B'] })
   );
   var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-  assert.deepEqual(json.sources, ['a.js', 'b.js']);
-  assert.deepEqual(json.sourcesContent, ['A', 'B']);
-  assert.deepEqual(
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', 'B']);
+  assert.deepStrictEqual(
     mappingsOf(new SourceMapConsumer(json)),
     mappingsOf(consumer)
   );
 });
 
-test(
-  '.fromSourceMap with an indexed map and a source without content',
-  { todo: true },
-  () => {
-    var consumer = new SourceMapConsumer(indexedMapForGenerator({}));
-    var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-    assert.deepEqual(json.sources, ['a.js', 'b.js']);
-    assert.deepEqual(json.sourcesContent, ['A', null]);
-    assert.deepEqual(
-      mappingsOf(new SourceMapConsumer(json)),
-      mappingsOf(consumer)
-    );
-  }
-);
+test('.fromSourceMap with an indexed map and a source without content', () => {
+  var consumer = new SourceMapConsumer(indexedMapForGenerator({}));
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
+  assert.deepStrictEqual(
+    mappingsOf(new SourceMapConsumer(json)),
+    mappingsOf(consumer)
+  );
+});
+
+test('.fromSourceMap copies an indexed map with unmapped code, names and a file', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    file: 'out.js',
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['a.js'],
+          sourcesContent: ['A'],
+          names: ['first', 'second'],
+          mappings: 'A,CAAAA,CAAAC',
+        },
+      },
+      {
+        offset: { line: 1, column: 0 },
+        map: { version: 3, sources: ['b.js'], names: [], mappings: 'A,CAAA' },
+      },
+    ],
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.strictEqual(json.file, 'out.js');
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.names, ['first', 'second']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
+  var expected = [
+    [1, 0, null, null, null, null],
+    [1, 1, 'a.js', 1, 0, 'first'],
+    [1, 2, 'a.js', 1, 0, 'second'],
+    [2, 0, null, null, null, null],
+    [2, 1, 'b.js', 1, 0, null],
+  ];
+  assert.deepStrictEqual(mappingsOf(consumer), expected);
+  assert.deepStrictEqual(mappingsOf(new SourceMapConsumer(json)), expected);
+});
+
+test('.fromSourceMap with a nested indexed map', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      { offset: { line: 0, column: 0 }, map: indexedMapForGenerator({}) },
+    ],
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
+  assert.deepStrictEqual(
+    mappingsOf(new SourceMapConsumer(json)),
+    mappingsOf(consumer)
+  );
+});
 
 test(
   '.fromSourceMap keeps each source its content with a relative sourceRoot',
