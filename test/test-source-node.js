@@ -6,7 +6,7 @@
  */
 
 var test = require('node:test');
-var assert = require('node:assert');
+var assert = require('node:assert/strict');
 var util = require('./util');
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
@@ -55,21 +55,19 @@ test('.prepend()', () => {
   assert.equal(node.children.length, 1);
 
   // Prepending another source node works.
-  node.prepend(new SourceNode(null, null, null));
-  assert.equal(node.children[0], '');
+  var empty = new SourceNode(null, null, null);
+  node.prepend(empty);
+  assert.equal(node.children[0], empty);
   assert.equal(node.children[1], 'function noop() {}');
   assert.equal(node.children.length, 2);
 
   // Prepending an array works.
-  node.prepend([
-    'function foo() {',
-    new SourceNode(null, null, null, 'return 10;'),
-    '}',
-  ]);
+  var returnTen = new SourceNode(null, null, null, 'return 10;');
+  node.prepend(['function foo() {', returnTen, '}']);
   assert.equal(node.children[0], 'function foo() {');
-  assert.equal(node.children[1], 'return 10;');
+  assert.equal(node.children[1], returnTen);
   assert.equal(node.children[2], '}');
-  assert.equal(node.children[3], '');
+  assert.equal(node.children[3], empty);
   assert.equal(node.children[4], 'function noop() {}');
   assert.equal(node.children.length, 5);
 
