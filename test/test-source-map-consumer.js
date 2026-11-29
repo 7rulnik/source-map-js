@@ -819,6 +819,34 @@ test('eachMapping on an indexed source map keeps names at index 0', () => {
   assert.deepStrictEqual(names, ['first', 'second']);
 });
 
+// The name index 0 used to be skipped because it's falsy, so an indexed map
+// whose sections have no names never threw for it.
+test('eachMapping on an indexed source map gives no name for a name index outside `names`', () => {
+  [
+    { names: [], mappings: 'AAAAA' },
+    { mappings: 'AAAAA' },
+    { names: ['n'], mappings: 'AAAAC' },
+    { names: ['n'], mappings: 'AAAAD' },
+  ].forEach(function (fields) {
+    var map = Object.assign({ version: 3, sources: ['a.js'] }, fields);
+    assert.deepStrictEqual(mappingsOf(inOneSection(map)), [
+      [1, 0, 'a.js', 1, 0, null],
+    ]);
+  });
+});
+
+test('eachMapping on an indexed source map with repeated names', () => {
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: ['n', 'n', 'last'],
+    mappings: 'AAAAE',
+  };
+  assert.deepStrictEqual(mappingsOf(inOneSection(map)), [
+    [1, 0, 'a.js', 1, 0, 'last'],
+  ]);
+});
+
 test('SourceNode.fromStringWithSourceMap keeps names at index 0 of an indexed source map', () => {
   var map = inOneSection({
     version: 3,
