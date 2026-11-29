@@ -89,7 +89,7 @@ function decode(map, sourceMapURL) {
 }
 
 // Options for a todo test whose fix needs a major release. `reason` says
-// why.
+// why. https://github.com/7rulnik/source-map-js/issues/139 lists them all.
 function major(reason) {
   return { todo: 'needs a major release: ' + reason };
 }
