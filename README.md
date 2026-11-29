@@ -412,8 +412,9 @@ Return true if we have the embedded source content for every source listed in
 the source map, false otherwise.
 
 In other words, if this method returns `true`, then
-`consumer.sourceContentFor(s)` will succeed for every source `s` in
-`consumer.sources`.
+`consumer.sourceContentFor(s)` returns the content of every source `s` in
+`consumer.sources`. Otherwise, it returns `null` for the sources without
+content.
 
 ```js
 // ...
@@ -430,16 +431,21 @@ if (consumer.hasContentsOfAllSources()) {
 Returns the original source content for the source provided. The only
 argument is the URL of the original source file.
 
-If the source content for the given source is not found, then an error is
-thrown. Optionally, pass `true` as the second param to have `null` returned
-instead.
+If the source map has the source but not its content, returns `null`. If the
+source isn't in the source map, an error is thrown, except that a source map
+without `sourcesContent` (and not made of sections) returns `null` for any
+source. Optionally, pass `true` as the second param to have `null` returned
+instead of the error.
 
 ```js
 consumer.sources;
-// [ "my-cool-lib.clj" ]
+// [ "my-cool-lib.clj", "no-content.clj" ]
 
 consumer.sourceContentFor('my-cool-lib.clj');
 // "..."
+
+consumer.sourceContentFor('no-content.clj');
+// null
 
 consumer.sourceContentFor('this is not in the source map');
 // Error: "this is not in the source map" is not in the source map
