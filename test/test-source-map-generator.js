@@ -1348,3 +1348,39 @@ test('.fromSourceMap merges a repeated source, ignored if any copy is', () => {
   assert.deepEqual(json.sources, ['a.js', 'b.js']);
   assert.deepEqual(json.ignoreList, [0]);
 });
+
+test('private fields other packages write to keep working', () => {
+  // Vue's compiler (packages/compiler-core/src/codegen.ts in
+  // https://github.com/vuejs/core) skips addMapping() and writes here.
+  const map = new SourceMapGenerator();
+  map.setSourceContent('a.vue', 'content');
+  map._sources.add('a.vue');
+  if (!map._names.has('foo')) map._names.add('foo');
+  map._mappings.add({
+    originalLine: 1,
+    originalColumn: 0,
+    generatedLine: 1,
+    generatedColumn: 0,
+    source: 'a.vue',
+    name: 'foo',
+  });
+  map._mappings.add({
+    originalLine: 2,
+    originalColumn: 4,
+    generatedLine: 2,
+    generatedColumn: 2,
+    source: 'a.vue',
+    name: null,
+  });
+  map._sourceRoot = 'root';
+  map._file = 'out.js';
+  assert.deepStrictEqual(map.toJSON(), {
+    version: 3,
+    sources: ['a.vue'],
+    names: ['foo'],
+    mappings: 'AAAAA;EACI',
+    file: 'out.js',
+    sourceRoot: 'root',
+    sourcesContent: ['content'],
+  });
+});
