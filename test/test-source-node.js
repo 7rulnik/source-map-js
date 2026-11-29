@@ -438,6 +438,36 @@ test(
   }
 );
 
+test('.fromStringWithSourceMap() third argument with code that has no original position', () => {
+  // util.join() threw on the null source of an unmapped segment. Index maps
+  // used to give such segments the source ".", which hid it for them.
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    sourcesContent: ['A'],
+    names: [],
+    mappings: 'A,CAAA',
+  };
+  [
+    map,
+    { version: 3, sections: [{ offset: { line: 0, column: 0 }, map: map }] },
+  ].forEach(function (input) {
+    var node = SourceNode.fromStringWithSourceMap(
+      'xy',
+      new SourceMapConsumer(input),
+      'prefix'
+    );
+    var chunks = [];
+    node.walk(function (chunk, original) {
+      chunks.push([chunk, original.source]);
+    });
+    assert.deepStrictEqual(chunks, [
+      ['x', null],
+      ['y', 'prefix/a.js'],
+    ]);
+  });
+});
+
 test('.fromStringWithSourceMap() third argument', () => {
   // Assume the following directory structure:
   //

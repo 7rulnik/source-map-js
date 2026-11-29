@@ -866,29 +866,27 @@ test('SourceNode.fromStringWithSourceMap keeps names at index 0 of an indexed so
   assert.deepStrictEqual(names, ['first']);
 });
 
-// IndexedSourceMapConsumer#eachMapping() gives a mapping without a source (a
-// segment with only a generated column) the source ".": ArraySet#at(null)
-// returns undefined, because null >= 0, and util.computeSourceURL() turns
-// that into ".". SourceMapGenerator.fromSourceMap() then throws on the
-// mapping: it has a source but no original line and column.
-test(
-  'eachMapping on an indexed source map gives a mapping without a source a null source',
-  { todo: true },
-  () => {
-    var map = {
-      version: 3,
-      sources: ['a.js'],
-      names: [],
-      mappings: 'A,CAAA',
-    };
-    var expected = [
-      [1, 0, null, null, null, null],
-      [1, 1, 'a.js', 1, 0, null],
-    ];
-    assert.deepStrictEqual(mappingsOf(map), expected);
-    assert.deepStrictEqual(mappingsOf(inOneSection(map)), expected);
-  }
-);
+// IndexedSourceMapConsumer#eachMapping() used to give a mapping without a
+// source (a segment with only a generated column) the source ".":
+// ArraySet#at(null) returned undefined, because null >= 0, and
+// util.computeSourceURL() turned that into ".".
+// SourceMapGenerator.fromSourceMap() then threw on the mapping: it had a
+// source but no original line and column.
+test('eachMapping on an indexed source map gives a mapping without a source a null source', () => {
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'A,CAAA',
+  };
+  var expected = [
+    [1, 0, null, null, null, null],
+    [1, 1, 'a.js', 1, 0, null],
+  ];
+  assert.deepStrictEqual(mappingsOf(map), expected);
+  assert.deepStrictEqual(mappingsOf(inOneSection(map)), expected);
+  assert.deepStrictEqual(mappingsOf(inOneSection(inOneSection(map))), expected);
+});
 
 test('iterating over mappings in a different order', () => {
   var map = new SourceMapConsumer(util.testMap);
