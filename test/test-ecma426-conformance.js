@@ -442,17 +442,42 @@ test(
   }
 );
 
-test(
-  'a mapping with a negative original line has no original position',
-  { todo: true },
-  () => {
-    // Original line -1.
-    assertThrowsOr(
-      () => decode(basicMap({ mappings: 'AADA' })),
-      (mappings) => assert.deepEqual(mappings, [[1, 0, null, null, null, null]])
-    );
-  }
-);
+test('a mapping with a negative original line has no original position', () => {
+  // Original line -1.
+  assertThrowsOr(
+    () => decode(basicMap({ mappings: 'AADA' })),
+    (mappings) => assert.deepEqual(mappings, [[1, 0, null, null, null, null]])
+  );
+});
+
+test('a mapping with a negative original column has no original position', () => {
+  // Original column -1.
+  assertThrowsOr(
+    () => decode(basicMap({ mappings: 'AAAD' })),
+    (mappings) => assert.deepEqual(mappings, [[1, 0, null, null, null, null]])
+  );
+});
+
+// The spec decodes the name whether or not the mapping keeps its original
+// position, and the dropped line and column still count for the next segment.
+test('a mapping without its original position keeps its name', () => {
+  assertThrowsOr(
+    () => decode(basicMap({ mappings: 'AADAA' })),
+    (mappings) => assert.deepEqual(mappings, [[1, 0, null, null, null, 'n']])
+  );
+});
+
+test('a negative original line still counts for the next segment', () => {
+  // Line -1, then +1 back to line 0 (1 in this library's API).
+  assertThrowsOr(
+    () => decode(basicMap({ mappings: 'AADA,CACA' })),
+    (mappings) =>
+      assert.deepEqual(mappings, [
+        [1, 0, null, null, null, null],
+        [1, 1, 'a.js', 1, 0, null],
+      ])
+  );
+});
 
 test('a source index outside `sources` drops the original position', () => {
   assertThrowsOr(
