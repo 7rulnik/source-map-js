@@ -469,34 +469,30 @@ test('applySourceMap throws when file is missing', () => {
   });
 });
 
-// applySourceMap() throws '"b.js" is not in the SourceMap.' for an indexed
-// map with a source without content, the same way .fromSourceMap() does:
+// applySourceMap() used to throw '"b.js" is not in the SourceMap.' for an
+// indexed map with a source without content:
 // IndexedSourceMapConsumer#sourceContentFor() throws for such a source
 // unless asked to return null.
-test(
-  'applySourceMap with an indexed map and a source without content',
-  { todo: true },
-  () => {
-    var generator = new SourceMapGenerator({ file: 'out.js' });
-    generator.addMapping({
-      generated: { line: 1, column: 0 },
-      original: { line: 1, column: 0 },
-      source: 'bundle.js',
-    });
-    generator.addMapping({
-      generated: { line: 2, column: 0 },
-      original: { line: 2, column: 2 },
-      source: 'bundle.js',
-    });
-    generator.applySourceMap(
-      new SourceMapConsumer(indexedMapForGenerator({})),
-      'bundle.js'
-    );
-    var json = generator.toJSON();
-    assert.deepEqual(json.sources, ['a.js', 'b.js']);
-    assert.deepEqual(json.sourcesContent, ['A', null]);
-  }
-);
+test('applySourceMap with an indexed map and a source without content', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'bundle.js',
+  });
+  generator.addMapping({
+    generated: { line: 2, column: 0 },
+    original: { line: 2, column: 2 },
+    source: 'bundle.js',
+  });
+  generator.applySourceMap(
+    new SourceMapConsumer(indexedMapForGenerator({})),
+    'bundle.js'
+  );
+  var json = generator.toJSON();
+  assert.deepEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepEqual(json.sourcesContent, ['A', null]);
+});
 
 test('the two additional parameters of applySourceMap', () => {
   // Assume the following directory structure:
