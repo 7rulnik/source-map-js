@@ -309,6 +309,38 @@ test(
   }
 );
 
+// Lock in the current results for a non-string `sourcesContent` entry and
+// `file`. Reading them as null, as the spec does, makes other calls throw for
+// maps that work today, so it waits for a major release.
+test('current behaviour: a `sourcesContent` entry that is not a string is kept (regression lock-in)', () => {
+  var map = basicMap({ sourcesContent: [1] });
+  var message =
+    'A non-string sourcesContent entry is no longer kept. Reading it as null ' +
+    "makes an index map's sourceContentFor() throw for that source, so it " +
+    'needs a major release. Then remove this lock-in and the major() above.';
+  assert.equal(new SourceMapConsumer(map).sourceContentFor('a.js'), 1, message);
+  assert.equal(
+    new SourceMapConsumer(
+      indexMap([{ offset: { line: 0, column: 0 }, map: map }])
+    ).sourceContentFor('a.js'),
+    1,
+    message
+  );
+});
+
+test('current behaviour: a `file` that is not a string is kept (regression lock-in)', () => {
+  var consumer = new SourceMapConsumer(basicMap({ file: 42 }));
+  var message =
+    'A non-string file is no longer kept. Reading it as null makes ' +
+    'applySourceMap() without a source file throw, so it needs a major ' +
+    'release. Then remove this lock-in and the major() above.';
+  assert.equal(consumer.file, 42, message);
+  assert.doesNotThrow(
+    () => new SourceMapGenerator({ file: 'out.js' }).applySourceMap(consumer),
+    message
+  );
+});
+
 // ---------------------------------------------------------------------------
 // 3. Base64 VLQ
 //    https://tc39.es/ecma426/#sec-VLQSignedValue
