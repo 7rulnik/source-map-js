@@ -430,17 +430,46 @@ test('an empty segment is rejected', { todo: true }, () => {
 //    mapping without a name.
 // ---------------------------------------------------------------------------
 
-test(
-  'a mapping with a negative generated column is dropped',
-  { todo: true },
-  () => {
-    // D is -1.
-    assertThrowsOr(
-      () => decode(basicMap({ mappings: 'D' })),
-      (mappings) => assert.deepEqual(mappings, [])
-    );
-  }
-);
+test('a mapping with a negative generated column is dropped', () => {
+  // D is -1.
+  assertThrowsOr(
+    () => decode(basicMap({ mappings: 'D' })),
+    (mappings) => assert.deepEqual(mappings, [])
+  );
+});
+
+// The spec returns before it decodes the other fields of the dropped segment,
+// so they don't change the source, line, column and name the next segment
+// is relative to. The generated column does: it's decoded first.
+test('the other fields of a dropped segment do not count', () => {
+  assertThrowsOr(
+    // -1, source +1, line +1, column +1, name +1; then +2 and all zero.
+    () =>
+      decode(
+        basicMap({
+          sources: ['a.js', 'b.js'],
+          names: ['n', 'm'],
+          mappings: 'DCCCC,EAAAA',
+        })
+      ),
+    (mappings) => assert.deepEqual(mappings, [[1, 1, 'a.js', 1, 0, 'n']])
+  );
+});
+
+test('a section offset does not keep a negative generated column', () => {
+  assertThrowsOr(
+    () =>
+      decode(
+        indexMap([
+          {
+            offset: { line: 0, column: 10 },
+            map: basicMap({ mappings: 'D,EAAA' }),
+          },
+        ])
+      ),
+    (mappings) => assert.deepEqual(mappings, [[1, 11, 'a.js', 1, 0, null]])
+  );
+});
 
 test(
   'a mapping with a negative original line has no original position',

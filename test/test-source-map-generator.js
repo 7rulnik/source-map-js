@@ -950,6 +950,21 @@ test('that we can create a generator from a source map with empty mappings', () 
   );
   assert.equal(fromSourceMap.mappings, originalMap.mappings);
 });
+test('.fromSourceMap copies a map with a negative generated column', () => {
+  // It used to throw "Invalid mapping": the consumer kept the mapping at
+  // column -1. D is -1, and E is +2 from there.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'D,EAAA',
+  });
+  assert.equal(
+    SourceMapGenerator.fromSourceMap(consumer).toJSON().mappings,
+    'CAAA'
+  );
+});
+
 test('serializing large generated line gaps', () => {
   var map = new SourceMapGenerator({ file: 'min.js' });
   map.addMapping({ generated: { line: 1, column: 0 } });
