@@ -1,0 +1,31 @@
+# Changesets
+
+A PR that changes what users get (a fix, a new API, a typing or package change) adds a changeset: a Markdown file in this folder that becomes its entry in `CHANGELOG.md`. Internal changes such as tests, CI, benchmarks or formatting don't need one.
+
+## Adding a changeset
+
+Run `pnpm changeset`, or create `.changeset/<any-name>.md` by hand:
+
+```md
+---
+'source-map-js': patch
+---
+
+Fix lookups throwing `RangeError: Maximum call stack size exceeded` on source maps with about 200,000 or more sources
+
+Reported by [@user](https://github.com/user) in #82.
+```
+
+- The first line is the entry. Describe what changes for users, not how the code changed.
+- Later paragraphs are the details: what was broken, who reported it.
+- `#123` becomes a link. The PR link is added at release time, from the commit that added the file.
+
+## Releasing
+
+```sh
+pnpm changeset:version
+```
+
+This removes the changesets, writes them to `CHANGELOG.md` under the new version and bumps `package.json`. It looks up PR links on GitHub, so it needs a token: it uses `GITHUB_TOKEN`, or `gh auth token` when that is unset.
+
+See the [Changesets docs](https://changesets.dev) for everything else.
