@@ -6,7 +6,7 @@
  */
 
 var test = require('node:test');
-var assert = require('node:assert');
+var assert = require('node:assert/strict');
 var binarySearch = require('../lib/binary-search');
 
 function numberCompare(a, b) {

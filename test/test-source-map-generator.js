@@ -6,7 +6,7 @@
  */
 
 var test = require('node:test');
-var assert = require('node:assert');
+var assert = require('node:assert/strict');
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
 var SourceMapConsumer = require('../lib/source-map-consumer').SourceMapConsumer;
