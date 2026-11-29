@@ -481,6 +481,31 @@ test('applySourceMap throws when file is missing', () => {
   });
 });
 
+// applySourceMap() used to throw '"b.js" is not in the SourceMap.' for an
+// indexed map with a source without content:
+// IndexedSourceMapConsumer#sourceContentFor() throws for such a source
+// unless asked to return null.
+test('applySourceMap with an indexed map and a source without content', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'bundle.js',
+  });
+  generator.addMapping({
+    generated: { line: 2, column: 0 },
+    original: { line: 2, column: 2 },
+    source: 'bundle.js',
+  });
+  generator.applySourceMap(
+    new SourceMapConsumer(indexedMapForGenerator({})),
+    'bundle.js'
+  );
+  var json = generator.toJSON();
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
+});
+
 test('the two additional parameters of applySourceMap', () => {
   // Assume the following directory structure:
   //
@@ -901,6 +926,34 @@ test('applySourceMap with unexact match', () => {
   map1.applySourceMap(new SourceMapConsumer(map2.toJSON()));
 
   util.assertEqualMaps(assert, map1.toJSON(), expectedMap.toJSON());
+});
+
+test("applySourceMap takes the source file from an indexed map's `file`", () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'bundle.js',
+  });
+  generator.applySourceMap(
+    new SourceMapConsumer({
+      version: 3,
+      file: 'bundle.js',
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: {
+            version: 3,
+            sources: ['a.js'],
+            sourcesContent: ['A'],
+            names: [],
+            mappings: 'AAAA',
+          },
+        },
+      ],
+    })
+  );
+  assert.deepEqual(generator.toJSON().sources, ['a.js']);
 });
 
 test('issue #192', () => {

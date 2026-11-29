@@ -15,6 +15,7 @@ var BasicSourceMapConsumer =
   require('../lib/source-map-consumer').BasicSourceMapConsumer;
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
+var SourceNode = require('../lib/source-node').SourceNode;
 var base64VLQ = require('../lib/base64-vlq');
 
 // Encode a single generated line whose segments have the given generated
@@ -762,6 +763,129 @@ test('eachMapping for indexed source maps', () => {
       previousColumn = -Infinity;
     }
   });
+});
+
+// Every mapping as
+// [generatedLine, generatedColumn, source, originalLine, originalColumn, name].
+function mappingsOf(map) {
+  var mappings = [];
+  new SourceMapConsumer(map).eachMapping(function (m) {
+    mappings.push([
+      m.generatedLine,
+      m.generatedColumn,
+      m.source,
+      m.originalLine,
+      m.originalColumn,
+      m.name,
+    ]);
+  });
+  return mappings;
+}
+
+function inOneSection(map) {
+  return {
+    version: 3,
+    sections: [{ offset: { line: 0, column: 0 }, map: map }],
+  };
+}
+
+// IndexedSourceMapConsumer#eachMapping() used to drop the name of every
+// mapping that uses the first entry of a section's `names`: it checked
+// `if (mapping.name)`, and that index is 0. originalPositionFor() asks the
+// section's own consumer, so it always had the name.
+test('eachMapping on an indexed source map keeps names at index 0', () => {
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: ['first', 'second'],
+    mappings: 'AAAAA,CAAAC',
+  };
+  var expected = [
+    [1, 0, 'a.js', 1, 0, 'first'],
+    [1, 1, 'a.js', 1, 0, 'second'],
+  ];
+  assert.deepStrictEqual(mappingsOf(map), expected);
+  assert.deepStrictEqual(mappingsOf(inOneSection(map)), expected);
+  assert.deepStrictEqual(mappingsOf(inOneSection(inOneSection(map))), expected);
+
+  var names = [];
+  new SourceMapConsumer(inOneSection(map)).eachMapping(
+    function (m) {
+      names.push(m.name);
+    },
+    null,
+    SourceMapConsumer.ORIGINAL_ORDER
+  );
+  assert.deepStrictEqual(names, ['first', 'second']);
+});
+
+// The name index 0 used to be skipped because it's falsy, so an indexed map
+// whose sections have no names never threw for it.
+test('eachMapping on an indexed source map gives no name for a name index outside `names`', () => {
+  [
+    { names: [], mappings: 'AAAAA' },
+    { mappings: 'AAAAA' },
+    { names: ['n'], mappings: 'AAAAC' },
+    { names: ['n'], mappings: 'AAAAD' },
+  ].forEach(function (fields) {
+    var map = Object.assign({ version: 3, sources: ['a.js'] }, fields);
+    assert.deepStrictEqual(mappingsOf(inOneSection(map)), [
+      [1, 0, 'a.js', 1, 0, null],
+    ]);
+  });
+});
+
+test('eachMapping on an indexed source map with repeated names', () => {
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: ['n', 'n', 'last'],
+    mappings: 'AAAAE',
+  };
+  assert.deepStrictEqual(mappingsOf(inOneSection(map)), [
+    [1, 0, 'a.js', 1, 0, 'last'],
+  ]);
+});
+
+test('SourceNode.fromStringWithSourceMap keeps names at index 0 of an indexed source map', () => {
+  var map = inOneSection({
+    version: 3,
+    sources: ['a.js'],
+    sourcesContent: ['x'],
+    names: ['first'],
+    mappings: 'AAAAA',
+  });
+  var node = SourceNode.fromStringWithSourceMap(
+    'x',
+    new SourceMapConsumer(map)
+  );
+  var names = [];
+  node.walk(function (chunk, original) {
+    names.push(original.name);
+  });
+  assert.deepStrictEqual(names, ['first']);
+});
+
+// IndexedSourceMapConsumer#eachMapping() used to give a mapping without a
+// source (a segment with only a generated column) the source ".":
+// ArraySet#at(null) returned undefined, because null >= 0, and
+// util.computeSourceURL() turned that into ".".
+// SourceMapGenerator.fromSourceMap() then threw on the mapping: it had a
+// source but no original line and column.
+test('eachMapping on an indexed source map gives a mapping without a source a null source', () => {
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'A,CAAA',
+  };
+  var expected = [
+    [1, 0, null, null, null, null],
+    [1, 1, 'a.js', 1, 0, null],
+  ];
+  assert.deepStrictEqual(mappingsOf(map), expected);
+  assert.deepStrictEqual(mappingsOf(inOneSection(map)), expected);
+  assert.deepStrictEqual(mappingsOf(inOneSection(inOneSection(map))), expected);
 });
 
 test('iterating over mappings in a different order', () => {
@@ -2382,6 +2506,41 @@ test('BasicSourceMapConsumer throws on unsupported version', () => {
 test('IndexedSourceMapConsumer accepts a JSON string directly', () => {
   var map = new IndexedSourceMapConsumer(JSON.stringify(util.indexedTestMap));
   assert.equal(map.sources.length, 2);
+});
+
+function indexMapWithFile(fields) {
+  return Object.assign(
+    {
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA' },
+        },
+      ],
+    },
+    fields
+  );
+}
+
+// Index maps didn't read `file` at all, so it was always undefined. Changing
+// that to null for a map without one would change what callers get for valid
+// maps, such as a destructuring default: `var { file = 'out.js' } = consumer`.
+test('IndexedSourceMapConsumer#file stays undefined without a `file`', () => {
+  var consumer = new SourceMapConsumer(indexMapWithFile({}));
+  assert.strictEqual(consumer.file, undefined);
+  assert.ok(!Object.prototype.hasOwnProperty.call(consumer, 'file'));
+});
+
+test('IndexedSourceMapConsumer#file is null for a `file` that is not a string', () => {
+  assert.strictEqual(
+    new SourceMapConsumer(indexMapWithFile({ file: 42 })).file,
+    null
+  );
+  assert.strictEqual(
+    new SourceMapConsumer(indexMapWithFile({ file: null })).file,
+    null
+  );
 });
 
 test('IndexedSourceMapConsumer throws on unsupported version', () => {
