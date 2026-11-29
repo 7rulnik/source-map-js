@@ -438,21 +438,32 @@ test('a mapping with a negative generated column is dropped', () => {
   );
 });
 
-// The spec returns before it decodes the other fields of the dropped segment,
-// so they don't change the source, line, column and name the next segment
-// is relative to. The generated column does: it's decoded first.
-test('the other fields of a dropped segment do not count', () => {
-  assertThrowsOr(
-    // -1, source +1, line +1, column +1, name +1; then +2 and all zero.
-    () =>
-      decode(
-        basicMap({
-          sources: ['a.js', 'b.js'],
-          names: ['n', 'm'],
-          mappings: 'DCCCC,EAAAA',
-        })
-      ),
-    (mappings) => assert.deepEqual(mappings, [[1, 1, 'a.js', 1, 0, 'n']])
+// Leniency beyond the spec: it returns before it decodes the other fields of
+// the dropped segment, so they don't change the source, line, column and
+// name the next segment is relative to. Here they do, as they always have.
+// Skipping them can push a later segment's source or name index out of
+// range, and the library throws for those, so maps that load today would
+// start throwing.
+test('the other fields of a dropped segment still count', () => {
+  // -1, source +1, line +1, column +1, name +1; then +2 and all zero.
+  assert.deepEqual(
+    decode(
+      basicMap({
+        sources: ['a.js', 'b.js'],
+        names: ['n', 'm'],
+        mappings: 'DCCCC,EAAAA',
+      })
+    ),
+    [[1, 1, 'b.js', 2, 1, 'm']]
+  );
+  // The source and name deltas of the second segment undo the first's.
+  assert.deepEqual(
+    decode(basicMap({ sources: ['a.js', 'b.js'], mappings: 'DCAA,EDAA' })),
+    [[1, 1, 'a.js', 1, 0, null]]
+  );
+  assert.deepEqual(
+    decode(basicMap({ names: ['n', 'm'], mappings: 'DAAAC,EAAAD' })),
+    [[1, 1, 'a.js', 1, 0, 'n']]
   );
 });
 
