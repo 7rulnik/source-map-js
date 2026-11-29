@@ -355,9 +355,9 @@ test('.fromSourceMap with an indexed map', () => {
     indexedMapForGenerator({ sourcesContent: ['B'] })
   );
   var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-  assert.deepEqual(json.sources, ['a.js', 'b.js']);
-  assert.deepEqual(json.sourcesContent, ['A', 'B']);
-  assert.deepEqual(
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', 'B']);
+  assert.deepStrictEqual(
     mappingsOf(new SourceMapConsumer(json)),
     mappingsOf(consumer)
   );
@@ -366,9 +366,9 @@ test('.fromSourceMap with an indexed map', () => {
 test('.fromSourceMap with an indexed map and a source without content', () => {
   var consumer = new SourceMapConsumer(indexedMapForGenerator({}));
   var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-  assert.deepEqual(json.sources, ['a.js', 'b.js']);
-  assert.deepEqual(json.sourcesContent, ['A', null]);
-  assert.deepEqual(
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
+  assert.deepStrictEqual(
     mappingsOf(new SourceMapConsumer(json)),
     mappingsOf(consumer)
   );
@@ -382,9 +382,9 @@ test('.fromSourceMap with a nested indexed map', () => {
     ],
   });
   var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-  assert.deepEqual(json.sources, ['a.js', 'b.js']);
-  assert.deepEqual(json.sourcesContent, ['A', null]);
-  assert.deepEqual(
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
+  assert.deepStrictEqual(
     mappingsOf(new SourceMapConsumer(json)),
     mappingsOf(consumer)
   );
