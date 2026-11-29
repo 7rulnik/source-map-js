@@ -1218,6 +1218,53 @@ test('sourceContentFor on an indexed map still finds a source by a name that is 
   assert.strictEqual(consumer.sourceContentFor(new String('1')), null);
 });
 
+test('sourceContentFor on an indexed map looks past a section whose lookup throws', () => {
+  // A section with a sourceRoot throws a TypeError when it looks up a source
+  // that isn't a string. Such a section used to come before the one with the
+  // content, or not be reached, so sourceContentFor(1) returned 1.
+  var withRoot = {
+    version: 3,
+    sourceRoot: 'src',
+    sources: ['other.js'],
+    names: [],
+    mappings: '',
+  };
+  var withRootNoContent = Object.assign({}, withRoot, {
+    sourcesContent: [null],
+  });
+  var one = {
+    version: 3,
+    sources: ['1'],
+    sourcesContent: [1],
+    names: [],
+    mappings: '',
+  };
+  [
+    [withRoot, one],
+    [one, withRootNoContent],
+    [withRoot, indexMapOf([one])],
+    [one, indexMapOf([withRootNoContent])],
+  ].forEach(function (maps) {
+    assert.strictEqual(
+      new SourceMapConsumer(indexMapOf(maps)).sourceContentFor(1),
+      null
+    );
+  });
+
+  // A source that no section has throws the section's error, as before.
+  [
+    indexMapOf([withRootNoContent]),
+    indexMapOf([one, indexMapOf([withRootNoContent])]),
+  ].forEach(function (map) {
+    assert.throws(function () {
+      new SourceMapConsumer(map).sourceContentFor(2);
+    }, TypeError);
+    assert.throws(function () {
+      new SourceMapConsumer(map).sourceContentFor(2, true);
+    }, TypeError);
+  });
+});
+
 test('sourcesContent is copied without its constructor', () => {
   var sourcesContent = ['A', 1, 'C'];
   sourcesContent.constructor = null;
