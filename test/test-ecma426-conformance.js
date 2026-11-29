@@ -19,9 +19,12 @@
  *
  * - `todo`: a gap. It fails today without failing the run. Drop `todo` once
  *   the library is fixed. A todo made with `major()` waits for a major
- *   release: the fix would change results for source maps that work today, or
- *   make some of them throw. Its reason says how, and the test runner prints
- *   it next to the test.
+ *   release, because the fix would change results for valid source maps,
+ *   make maps that load today throw, or take away leniency that tools rely
+ *   on: numbers read as strings, or a map with one stray comma keeping its
+ *   mappings. Its reason says which, and the test runner prints it next to
+ *   the test. The other todos change results only for invalid maps, without
+ *   new throws.
  * - guard: already conformant, kept to catch regressions.
  * - lock-in: pins current non-conformant behaviour, so that fixing a gap
  *   fails a test as a reminder to drop the matching `todo`.
@@ -85,8 +88,8 @@ function decode(map, sourceMapURL) {
   return mappings;
 }
 
-// Options for a todo test whose fix needs a major release. `reason` says what
-// the fix would change for source maps that work today.
+// Options for a todo test whose fix needs a major release. `reason` says
+// why.
 function major(reason) {
   return { todo: 'needs a major release: ' + reason };
 }
