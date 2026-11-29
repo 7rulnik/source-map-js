@@ -2,6 +2,6 @@
 'source-map-js': patch
 ---
 
-Fix `SourceMapGenerator.fromSourceMap()` giving a source another source's content when the map has a relative `sourceRoot`
+Fix `SourceMapGenerator.fromSourceMap()` giving a source the wrong content, or none, when the map has a `sourceRoot` that its sources start with
 
-With `sourceRoot: 'src'` and sources `src/vendor.js` and `vendor.js`, both got the content of `vendor.js`: the generator applied the `sourceRoot` to its sources a second time when it wrote `sourcesContent`.
+With `sourceRoot: 'src'`, a source `src/a.js` lost its content, and with sources `src/vendor.js` and `vendor.js`, both got the content of `vendor.js`, even when `src/vendor.js` had none.
