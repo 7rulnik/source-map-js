@@ -2508,6 +2508,41 @@ test('IndexedSourceMapConsumer accepts a JSON string directly', () => {
   assert.equal(map.sources.length, 2);
 });
 
+function indexMapWithFile(fields) {
+  return Object.assign(
+    {
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA' },
+        },
+      ],
+    },
+    fields
+  );
+}
+
+// Index maps didn't read `file` at all, so it was always undefined. Changing
+// that to null for a map without one would change what callers get for valid
+// maps, such as a destructuring default: `var { file = 'out.js' } = consumer`.
+test('IndexedSourceMapConsumer#file stays undefined without a `file`', () => {
+  var consumer = new SourceMapConsumer(indexMapWithFile({}));
+  assert.strictEqual(consumer.file, undefined);
+  assert.ok(!Object.prototype.hasOwnProperty.call(consumer, 'file'));
+});
+
+test('IndexedSourceMapConsumer#file is null for a `file` that is not a string', () => {
+  assert.strictEqual(
+    new SourceMapConsumer(indexMapWithFile({ file: 42 })).file,
+    null
+  );
+  assert.strictEqual(
+    new SourceMapConsumer(indexMapWithFile({ file: null })).file,
+    null
+  );
+});
+
 test('IndexedSourceMapConsumer throws on unsupported version', () => {
   assert.throws(
     () =>

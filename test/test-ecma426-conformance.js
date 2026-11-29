@@ -557,10 +557,19 @@ test('section with extra unknown properties is accepted', () => {
 //    section's first line. `file` is read as in a regular source map.
 // ---------------------------------------------------------------------------
 
-test('an index map reads `file`', { todo: true }, () => {
+test('an index map reads `file`', () => {
   var map = indexMap([{ offset: { line: 0, column: 0 }, map: basicMap({}) }]);
   map.file = 'out.js';
   assert.equal(new SourceMapConsumer(map).file, 'out.js');
+});
+
+test('an index map `file` that is not a string becomes null', () => {
+  var map = indexMap([{ offset: { line: 0, column: 0 }, map: basicMap({}) }]);
+  map.file = 42;
+  assertThrowsOr(
+    () => new SourceMapConsumer(map).file,
+    (file) => assert.equal(file, null)
+  );
 });
 
 test('the section column offset only applies to the first line of the section', () => {
