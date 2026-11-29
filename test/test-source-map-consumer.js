@@ -1885,6 +1885,105 @@ test('nested indexed source map sources is linear in depth', () => {
   assert.equal(reads, 1);
 });
 
+var SECTION_URL = 'https://example.com/section.map';
+
+test('indexed source map section with a url and no map throws the url error', () => {
+  [
+    { offset: { line: 0, column: 0 }, url: SECTION_URL },
+    { offset: { line: 0, column: 0 }, url: SECTION_URL, map: null },
+    { offset: { line: 0, column: 0 }, url: SECTION_URL, map: undefined },
+  ].forEach(function (section) {
+    assert.throws(
+      function () {
+        new SourceMapConsumer({ version: 3, sections: [section] });
+      },
+      {
+        name: 'Error',
+        message: 'Support for url field in sections not implemented.',
+      }
+    );
+  });
+});
+
+test('indexed source map section with a url and an invalid map fails on the map', () => {
+  assert.throws(
+    function () {
+      new SourceMapConsumer({
+        version: 3,
+        sections: [
+          { offset: { line: 0, column: 0 }, url: SECTION_URL, map: {} },
+        ],
+      });
+    },
+    { message: '"version" is a required argument.' }
+  );
+});
+
+test('indexed source map section url does not change the result', () => {
+  function consume(url) {
+    var section = {
+      offset: { line: 1, column: 2 },
+      map: {
+        version: 3,
+        sourceRoot: 'src',
+        sources: ['a.js'],
+        sourcesContent: ['a'],
+        names: ['n'],
+        mappings: 'AAAAA',
+      },
+    };
+    if (url) {
+      section.url = url;
+    }
+    var consumer = new SourceMapConsumer(
+      { version: 3, sections: [section] },
+      'https://example.com/js/app.js.map'
+    );
+    var mappings = [];
+    consumer.eachMapping(function (m) {
+      mappings.push(m);
+    });
+    return {
+      sources: consumer.sources,
+      content: consumer.sourceContentFor(consumer.sources[0]),
+      mappings: mappings,
+    };
+  }
+
+  var expected = consume(null);
+  assert.deepEqual(expected.sources, ['https://example.com/js/src/a.js']);
+  assert.deepEqual(consume(SECTION_URL), expected);
+  assert.deepEqual(consume('section.map'), expected);
+});
+
+test('nested indexed source map ignores a section url next to a map at every level', () => {
+  var map = nestedIndexedMap(3, 1000);
+  for (var m = map; m.sections; m = m.sections[0].map) {
+    m.sections[0].url = SECTION_URL;
+  }
+  var lines = [];
+  new SourceMapConsumer(map).eachMapping(function (mapping) {
+    lines.push(mapping.generatedLine);
+  });
+  assert.deepEqual(lines, [3001]);
+});
+
+test('nested indexed source map section with a url and no map throws the url error', () => {
+  var map = nestedIndexedMap(3, 1000);
+  var section = map.sections[0];
+  while (section.map.sections) {
+    section = section.map.sections[0];
+  }
+  delete section.map;
+  section.url = SECTION_URL;
+  assert.throws(
+    function () {
+      new SourceMapConsumer(map);
+    },
+    { message: 'Support for url field in sections not implemented.' }
+  );
+});
+
 test('github issue #64', () => {
   var map = new SourceMapConsumer({
     version: 3,
