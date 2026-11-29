@@ -3358,3 +3358,29 @@ test('SourceMapConsumer.fromSourceMap accepts a generator without ignoreList sup
   generator._generateIgnoreList = undefined;
   assert.deepEqual(SourceMapConsumer.fromSourceMap(generator).ignoreList, []);
 });
+
+test('the original-order index is built only when a reverse lookup needs it', () => {
+  var consumer = new SourceMapConsumer(util.testMap);
+  consumer.originalPositionFor({ line: 1, column: 0 });
+  assert.strictEqual(consumer.__originalMappings, null);
+
+  consumer.generatedPositionFor({ source: 'one.js', line: 1, column: 0 });
+  assert.ok(Array.isArray(consumer.__originalMappings));
+  assert.ok(
+    consumer._generatedMappings.indexOf(consumer._originalMappings[0]) >= 0
+  );
+});
+
+test('a negative source index throws on the first lookup', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a'],
+    names: [],
+    mappings: 'ADAA',
+  });
+  assert.throws(
+    () => consumer.originalPositionFor({ line: 2, column: 0 }),
+    (error) =>
+      error instanceof TypeError && /reading 'push'/.test(error.message)
+  );
+});
