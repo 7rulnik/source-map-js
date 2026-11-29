@@ -15,6 +15,7 @@ var BasicSourceMapConsumer =
   require('../lib/source-map-consumer').BasicSourceMapConsumer;
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
+var SourceNode = require('../lib/source-node').SourceNode;
 var base64VLQ = require('../lib/base64-vlq');
 
 // Encode a single generated line whose segments have the given generated
@@ -1982,6 +1983,53 @@ test('nested indexed source map section with a url and no map throws the url err
     },
     { message: 'Support for url field in sections not implemented.' }
   );
+});
+
+// A negative original line or column is invalid. ECMA-426 keeps the mapping
+// without its original position, and these tests check that the consumer
+// does that without throwing anywhere.
+test('a mapping with a negative original line or column keeps its name but not its position', () => {
+  function consumer(mappings) {
+    return new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: ['n'],
+      mappings: mappings,
+    });
+  }
+  ['AADAA', 'AAADA'].forEach(function (mappings) {
+    var mapped = [];
+    consumer(mappings).eachMapping(function (m) {
+      mapped.push([m.source, m.originalLine, m.originalColumn, m.name]);
+    });
+    assert.deepStrictEqual(mapped, [[null, null, null, 'n']]);
+    assert.deepStrictEqual(
+      consumer(mappings).originalPositionFor({ line: 1, column: 0 }),
+      { source: null, line: null, column: null, name: 'n' }
+    );
+    assert.deepStrictEqual(
+      consumer(mappings).allGeneratedPositionsFor({ source: 'a.js', line: 1 }),
+      []
+    );
+  });
+
+  // The line and column still count for the next segment: -1 then +1.
+  var mapped = [];
+  consumer('AADD,CACC').eachMapping(function (m) {
+    mapped.push([
+      m.generatedColumn,
+      m.source,
+      m.originalLine,
+      m.originalColumn,
+    ]);
+  });
+  assert.deepStrictEqual(mapped, [
+    [0, null, null, null],
+    [1, 'a.js', 1, 0],
+  ]);
+
+  var node = SourceNode.fromStringWithSourceMap('x', consumer('AADAA'), 'dir');
+  assert.equal(node.toString(), 'x');
 });
 
 test('github issue #64', () => {
