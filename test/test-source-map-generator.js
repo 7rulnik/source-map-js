@@ -303,13 +303,13 @@ test('.fromSourceMap with multiple sources where mappings refers only to single 
   );
 });
 
-// .fromSourceMap() throws "Cannot read properties of undefined (reading
-// 'replace')" for an indexed map's consumer: it checks `sourceRoot !== null`,
-// but IndexedSourceMapConsumer has no sourceRoot, so util.relative() gets
-// undefined. With that fixed, a source without content still throws
-// '"b.js" is not in the SourceMap.': unlike BasicSourceMapConsumer's,
-// IndexedSourceMapConsumer#sourceContentFor() throws for it unless asked to
-// return null.
+// .fromSourceMap() used to throw "Cannot read properties of undefined
+// (reading 'replace')" for an indexed map's consumer: it checked
+// `sourceRoot !== null`, but IndexedSourceMapConsumer has no sourceRoot, so
+// util.relative() got undefined. With that fixed, a source without content
+// still threw '"b.js" is not in the SourceMap.': unlike
+// BasicSourceMapConsumer's, IndexedSourceMapConsumer#sourceContentFor()
+// throws for it unless asked to return null.
 function indexedMapForGenerator(sectionB) {
   return {
     version: 3,
@@ -350,7 +350,7 @@ function mappingsOf(consumer) {
   return mappings;
 }
 
-test('.fromSourceMap with an indexed map', { todo: true }, () => {
+test('.fromSourceMap with an indexed map', () => {
   var consumer = new SourceMapConsumer(
     indexedMapForGenerator({ sourcesContent: ['B'] })
   );
@@ -363,20 +363,32 @@ test('.fromSourceMap with an indexed map', { todo: true }, () => {
   );
 });
 
-test(
-  '.fromSourceMap with an indexed map and a source without content',
-  { todo: true },
-  () => {
-    var consumer = new SourceMapConsumer(indexedMapForGenerator({}));
-    var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-    assert.deepEqual(json.sources, ['a.js', 'b.js']);
-    assert.deepEqual(json.sourcesContent, ['A', null]);
-    assert.deepEqual(
-      mappingsOf(new SourceMapConsumer(json)),
-      mappingsOf(consumer)
-    );
-  }
-);
+test('.fromSourceMap with an indexed map and a source without content', () => {
+  var consumer = new SourceMapConsumer(indexedMapForGenerator({}));
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepEqual(json.sourcesContent, ['A', null]);
+  assert.deepEqual(
+    mappingsOf(new SourceMapConsumer(json)),
+    mappingsOf(consumer)
+  );
+});
+
+test('.fromSourceMap with a nested indexed map', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      { offset: { line: 0, column: 0 }, map: indexedMapForGenerator({}) },
+    ],
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepEqual(json.sourcesContent, ['A', null]);
+  assert.deepEqual(
+    mappingsOf(new SourceMapConsumer(json)),
+    mappingsOf(consumer)
+  );
+});
 
 test(
   '.fromSourceMap keeps each source its content with a relative sourceRoot',
