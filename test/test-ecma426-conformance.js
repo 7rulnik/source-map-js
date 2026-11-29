@@ -201,9 +201,11 @@ test('an ignoreList that is not an array is left out', () => {
 //    https://tc39.es/ecma426/#sec-GetOptionalListOfOptionalStrings
 //    A value of the wrong type is an optional error. The fallback is null for
 //    `file`, a `sources` entry and a `sourcesContent` entry, and "" for a
-//    `names` entry. Today the library coerces values with String() or keeps
-//    them as they are. The "consuming names and sources that are numbers"
-//    test in test-source-map-consumer.js pins that coercion for numbers.
+//    `names` entry. The library reads a `sourcesContent` entry of the wrong
+//    type as null. It keeps a `file` of the wrong type as it is, and coerces
+//    `sources` and `names` entries with String(); the "consuming names and
+//    sources that are numbers" test in test-source-map-consumer.js pins that
+//    coercion for numbers.
 // ---------------------------------------------------------------------------
 
 test(

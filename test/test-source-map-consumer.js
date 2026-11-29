@@ -1195,6 +1195,45 @@ test('SourceMapConsumer.fromSourceMap reads a content that is not a string as no
   assert.strictEqual(consumer.hasContentsOfAllSources(), false);
 });
 
+test('sourceContentFor on an indexed map still finds a source by a name that is not a string', () => {
+  // With the entry read as null, sourceContentFor() checks whether the map
+  // has the source. That check must accept the same names as the lookup
+  // that found the content before: 1 and new String('1') find '1'.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['1'],
+          sourcesContent: [1],
+          names: [],
+          mappings: '',
+        },
+      },
+    ],
+  });
+  assert.strictEqual(consumer.sourceContentFor(1), null);
+  assert.strictEqual(consumer.sourceContentFor(new String('1')), null);
+});
+
+test('sourcesContent is copied without its constructor', () => {
+  var sourcesContent = ['A', 1, 'C'];
+  sourcesContent.constructor = null;
+  var consumer = new SourceMapConsumer(mapWithContents(sourcesContent));
+  assert.deepStrictEqual(consumer.sourcesContent, ['A', null, 'C']);
+  assert.ok(Array.isArray(consumer.sourcesContent));
+
+  var withSpecies = ['A', 1, 'C'];
+  withSpecies.constructor = {};
+  withSpecies.constructor[Symbol.species] = function () {
+    return {};
+  };
+  consumer = new SourceMapConsumer(mapWithContents(withSpecies));
+  assert.strictEqual(consumer.hasContentsOfAllSources(), false);
+});
+
 test('the consumer of a map with valid sourcesContent keeps its array', () => {
   var sourcesContent = ['A', null, undefined];
   var consumer = new SourceMapConsumer(mapWithContents(sourcesContent));
