@@ -920,6 +920,34 @@ test('applySourceMap with unexact match', () => {
   util.assertEqualMaps(assert, map1.toJSON(), expectedMap.toJSON());
 });
 
+test("applySourceMap takes the source file from an indexed map's `file`", () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'bundle.js',
+  });
+  generator.applySourceMap(
+    new SourceMapConsumer({
+      version: 3,
+      file: 'bundle.js',
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: {
+            version: 3,
+            sources: ['a.js'],
+            sourcesContent: ['A'],
+            names: [],
+            mappings: 'AAAA',
+          },
+        },
+      ],
+    })
+  );
+  assert.deepEqual(generator.toJSON().sources, ['a.js']);
+});
+
 test('issue #192', () => {
   var generator = new SourceMapGenerator();
   generator.addMapping({

@@ -2455,6 +2455,18 @@ test('IndexedSourceMapConsumer accepts a JSON string directly', () => {
   assert.equal(map.sources.length, 2);
 });
 
+test('IndexedSourceMapConsumer#file is null without a `file`, like BasicSourceMapConsumer#file', () => {
+  var map = { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA' };
+  assert.strictEqual(new SourceMapConsumer(map).file, null);
+  assert.strictEqual(
+    new SourceMapConsumer({
+      version: 3,
+      sections: [{ offset: { line: 0, column: 0 }, map: map }],
+    }).file,
+    null
+  );
+});
+
 test('IndexedSourceMapConsumer throws on unsupported version', () => {
   assert.throws(
     () =>
