@@ -262,19 +262,16 @@ test(
   }
 );
 
-test(
-  'a `sourcesContent` entry that is not a string or null becomes null',
-  { todo: true },
-  () => {
-    assertThrowsOr(
-      () =>
-        new SourceMapConsumer(
-          basicMap({ sourcesContent: [1] })
-        ).sourceContentFor('a.js', true),
-      (content) => assert.equal(content, null)
-    );
-  }
-);
+test('a `sourcesContent` entry that is not a string or null becomes null', () => {
+  assertThrowsOr(
+    () =>
+      new SourceMapConsumer(basicMap({ sourcesContent: [1] })).sourceContentFor(
+        'a.js',
+        true
+      ),
+    (content) => assert.equal(content, null)
+  );
+});
 
 test('a `file` that is not a string becomes null', { todo: true }, () => {
   assertThrowsOr(

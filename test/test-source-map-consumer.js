@@ -1010,6 +1010,31 @@ test('hasContentsOfAllSources, two sources one with and one without contents', (
   assert.ok(!consumer.hasContentsOfAllSources());
 });
 
+test('a sourcesContent entry that is not a string reads as no content', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js', 'b.js', 'c.js'],
+    sourcesContent: ['A', { text: 'B' }, null],
+    names: [],
+    mappings: '',
+  });
+  assert.deepStrictEqual(consumer.sourcesContent, ['A', null, null]);
+  assert.strictEqual(consumer.sourceContentFor('b.js'), null);
+  assert.ok(!consumer.hasContentsOfAllSources());
+});
+
+test('the consumer of a map with valid sourcesContent keeps its array', () => {
+  var sourcesContent = ['A', null];
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js', 'b.js'],
+    sourcesContent: sourcesContent,
+    names: [],
+    mappings: '',
+  });
+  assert.strictEqual(consumer.sourcesContent, sourcesContent);
+});
+
 test('sourceRoot + generatedPositionFor', () => {
   var map = new SourceMapGenerator({
     sourceRoot: 'foo/bar',
