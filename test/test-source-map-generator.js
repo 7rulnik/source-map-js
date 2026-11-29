@@ -1162,6 +1162,22 @@ test('serializing large generated line gaps', () => {
   assert.equal(mappings.indexOf('A', 4), mappings.length - 1);
 });
 
+test('.fromSourceMap copies a map with a negative original line', () => {
+  // It used to throw "Invalid mapping": the consumer kept the mapping at
+  // original line 0 (-1 in the map). Now the mapping has no original
+  // position, so it's copied as a generated column only.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AADA',
+  });
+  assert.equal(
+    SourceMapGenerator.fromSourceMap(consumer).toJSON().mappings,
+    'A'
+  );
+});
+
 test('copying an indexed map with a large section offset into a generator', () => {
   // CVE-2026-93749: copying mappings from an indexed map with a large
   // section offset.line must not build the ';' run one rope node at a time.
