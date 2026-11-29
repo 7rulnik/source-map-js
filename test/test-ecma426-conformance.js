@@ -499,8 +499,7 @@ test('a section with both `map` and `url` uses `map`', () => {
   assert.deepEqual(decode(map), [[2, 0, 'a.js', 1, 0, null]]);
 });
 
-// Already conformant for arbitrary unknown keys (only `url` is rejected) —
-// kept as a regression guard.
+// Already conformant for arbitrary unknown keys — kept as a regression guard.
 test('section with extra unknown properties is accepted', () => {
   var indexed = {
     version: 3,
