@@ -374,6 +374,43 @@ test('.fromSourceMap with an indexed map and a source without content', () => {
   );
 });
 
+test('.fromSourceMap copies an indexed map with unmapped code, names and a file', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    file: 'out.js',
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['a.js'],
+          sourcesContent: ['A'],
+          names: ['first', 'second'],
+          mappings: 'A,CAAAA,CAAAC',
+        },
+      },
+      {
+        offset: { line: 1, column: 0 },
+        map: { version: 3, sources: ['b.js'], names: [], mappings: 'A,CAAA' },
+      },
+    ],
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.strictEqual(json.file, 'out.js');
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.names, ['first', 'second']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
+  var expected = [
+    [1, 0, null, null, null, null],
+    [1, 1, 'a.js', 1, 0, 'first'],
+    [1, 2, 'a.js', 1, 0, 'second'],
+    [2, 0, null, null, null, null],
+    [2, 1, 'b.js', 1, 0, null],
+  ];
+  assert.deepStrictEqual(mappingsOf(consumer), expected);
+  assert.deepStrictEqual(mappingsOf(new SourceMapConsumer(json)), expected);
+});
+
 test('.fromSourceMap with a nested indexed map', () => {
   var consumer = new SourceMapConsumer({
     version: 3,
