@@ -490,8 +490,8 @@ test('applySourceMap with an indexed map and a source without content', () => {
     'bundle.js'
   );
   var json = generator.toJSON();
-  assert.deepEqual(json.sources, ['a.js', 'b.js']);
-  assert.deepEqual(json.sourcesContent, ['A', null]);
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
 });
 
 test('the two additional parameters of applySourceMap', () => {

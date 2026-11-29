@@ -430,8 +430,8 @@ test('.fromStringWithSourceMap() with an indexed map and a source without conten
     new SourceMapConsumer(map)
   );
   var json = node.toStringWithSourceMap().map.toJSON();
-  assert.deepEqual(json.sources, ['a.js', 'b.js']);
-  assert.deepEqual(json.sourcesContent, ['A', null]);
+  assert.deepStrictEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepStrictEqual(json.sourcesContent, ['A', null]);
 });
 
 test('.fromStringWithSourceMap() third argument', () => {
