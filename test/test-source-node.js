@@ -399,6 +399,45 @@ test('.fromStringWithSourceMap() with deeply nested indexed map', () => {
   assert.deepEqual(contents, { 'a.js': 'a' });
 });
 
+// .fromStringWithSourceMap() throws '"b.js" is not in the SourceMap.' for an
+// indexed map with a source without content. It asks for the content of
+// every source with sourceContentFor(), which throws for such a source on
+// an IndexedSourceMapConsumer unless asked to return null.
+// BasicSourceMapConsumer's returns null.
+test(
+  '.fromStringWithSourceMap() with an indexed map and a source without content',
+  { todo: true },
+  () => {
+    var map = {
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: {
+            version: 3,
+            sources: ['a.js'],
+            sourcesContent: ['A'],
+            names: [],
+            mappings: 'AAAA',
+          },
+        },
+        {
+          offset: { line: 1, column: 0 },
+          map: { version: 3, sources: ['b.js'], names: [], mappings: 'AAAA' },
+        },
+      ],
+    };
+
+    var node = SourceNode.fromStringWithSourceMap(
+      'a;\nb;\n',
+      new SourceMapConsumer(map)
+    );
+    var json = node.toStringWithSourceMap().map.toJSON();
+    assert.deepEqual(json.sources, ['a.js', 'b.js']);
+    assert.deepEqual(json.sourcesContent, ['A', null]);
+  }
+);
+
 test('.fromStringWithSourceMap() third argument', () => {
   // Assume the following directory structure:
   //
