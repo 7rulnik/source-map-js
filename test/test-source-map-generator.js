@@ -919,6 +919,20 @@ test('issue #192', () => {
   );
 });
 
+test('.fromSourceMap leaves out a `file` that is not a string', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    file: { name: 'out.js' },
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA',
+  });
+  assert.equal(
+    'file' in SourceMapGenerator.fromSourceMap(consumer).toJSON(),
+    false
+  );
+});
+
 test('numeric names #231', () => {
   var generator = new SourceMapGenerator();
   generator.addMapping({

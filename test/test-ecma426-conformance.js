@@ -276,7 +276,7 @@ test(
   }
 );
 
-test('a `file` that is not a string becomes null', { todo: true }, () => {
+test('a `file` that is not a string becomes null', () => {
   assertThrowsOr(
     () => new SourceMapConsumer(basicMap({ file: 42 })).file,
     (file) => assert.equal(file, null)
