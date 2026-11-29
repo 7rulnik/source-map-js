@@ -1134,6 +1134,91 @@ test('hasContentsOfAllSources, two sources one with and one without contents', (
   assert.ok(!consumer.hasContentsOfAllSources());
 });
 
+// ECMA-426 reads a sourcesContent entry that isn't a string or null as null:
+// https://tc39.es/ecma426/#sec-GetOptionalListOfOptionalStrings
+function mapWithContents(sourcesContent) {
+  return {
+    version: 3,
+    sources: ['a.js', 'b.js', 'c.js'],
+    sourcesContent: sourcesContent,
+    names: [],
+    mappings: 'AAAA,CCAA,CCAA',
+  };
+}
+
+test('a sourcesContent entry that is not a string reads as no content', () => {
+  var consumer = new SourceMapConsumer(
+    mapWithContents(['A', { text: 'B' }, 1])
+  );
+  assert.deepStrictEqual(consumer.sourcesContent, ['A', null, null]);
+  assert.strictEqual(consumer.sourceContentFor('a.js'), 'A');
+  assert.strictEqual(consumer.sourceContentFor('b.js'), null);
+  assert.strictEqual(consumer.sourceContentFor('c.js'), null);
+  assert.strictEqual(consumer.hasContentsOfAllSources(), false);
+});
+
+test('a sourcesContent entry that is not a string reads as no content in an indexed map', () => {
+  var map = mapWithContents(['A', { text: 'B' }, 1]);
+  var section = { offset: { line: 0, column: 0 }, map: map };
+  var nested = {
+    offset: { line: 0, column: 0 },
+    map: { version: 3, sections: [section] },
+  };
+  [section, nested].forEach(function (s) {
+    var consumer = new SourceMapConsumer({ version: 3, sections: [s] });
+    assert.strictEqual(consumer.sourceContentFor('a.js'), 'A');
+    assert.strictEqual(consumer.sourceContentFor('b.js'), null);
+    assert.strictEqual(consumer.sourceContentFor('c.js'), null);
+    assert.strictEqual(consumer.hasContentsOfAllSources(), false);
+  });
+});
+
+test('a sourcesContent entry that is not a string is left out when the map is copied', () => {
+  var consumer = new SourceMapConsumer(mapWithContents(['A', 1, 'C']));
+  assert.deepStrictEqual(
+    SourceMapGenerator.fromSourceMap(consumer).toJSON().sourcesContent,
+    ['A', null, 'C']
+  );
+});
+
+test('SourceMapConsumer.fromSourceMap reads a content that is not a string as no content', () => {
+  var generator = new SourceMapGenerator();
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+  });
+  generator.setSourceContent('a.js', 1);
+  var consumer = SourceMapConsumer.fromSourceMap(generator);
+  assert.deepStrictEqual(consumer.sourcesContent, [null]);
+  assert.strictEqual(consumer.sourceContentFor('a.js'), null);
+  assert.strictEqual(consumer.hasContentsOfAllSources(), false);
+});
+
+test('the consumer of a map with valid sourcesContent keeps its array', () => {
+  var sourcesContent = ['A', null, undefined];
+  var consumer = new SourceMapConsumer(mapWithContents(sourcesContent));
+  assert.strictEqual(consumer.sourcesContent, sourcesContent);
+});
+
+test('sourcesContent is read without calling its methods', () => {
+  // Constructing a consumer never called methods on the caller's array.
+  function withoutMethods(array) {
+    array.some = array.map = array.slice = array.forEach = null;
+    return array;
+  }
+  var valid = withoutMethods(['A', null, 'C']);
+  assert.strictEqual(
+    new SourceMapConsumer(mapWithContents(valid)).sourcesContent,
+    valid
+  );
+  assert.deepStrictEqual(
+    new SourceMapConsumer(mapWithContents(withoutMethods(['A', 1, 'C'])))
+      .sourcesContent,
+    ['A', null, 'C']
+  );
+});
+
 test('sourceRoot + generatedPositionFor', () => {
   var map = new SourceMapGenerator({
     sourceRoot: 'foo/bar',
