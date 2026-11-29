@@ -969,3 +969,70 @@ test('adding invalid mappings with ignoreInvalidMapping', () => {
   var serialized = JSON.parse(map.toString());
   assert.equal(serialized.mappings, '');
 });
+
+test('.toJSON() leaves out ignoreList when no source is ignored', () => {
+  var json = SourceMapGenerator.fromSourceMap(
+    new SourceMapConsumer(util.testMap)
+  ).toJSON();
+  assert.equal('ignoreList' in json, false);
+});
+
+test('.fromSourceMap keeps ignored sources ignored when it reorders sources', () => {
+  // The generator lists sources in the order the mappings use them, so
+  // vendor.js comes first here.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: '/root',
+    sources: ['app.js', 'vendor.js', 'lib.js'],
+    names: [],
+    mappings: 'ACAA,CDAA,CEAA',
+    ignoreList: [1, 2],
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.sources, ['vendor.js', 'app.js', 'lib.js']);
+  assert.deepEqual(json.ignoreList, [0, 2]);
+});
+
+test('.fromSourceMap accepts a consumer without ignoreList', () => {
+  // Such as one from a version of source-map-js before ignoreList.
+  var consumer = new SourceMapConsumer(util.testMap);
+  delete consumer.ignoreList;
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.equal('ignoreList' in json, false);
+});
+
+test('.fromSourceMap keeps the right sources ignored with a relative sourceRoot', () => {
+  // The generator stores sources relative to the sourceRoot. Applying it
+  // twice would turn src/vendor.js into vendor.js, the other source.
+  [[0], [1], [0, 1]].forEach(function (ignoreList) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sourceRoot: 'src',
+      sources: ['src/vendor.js', 'vendor.js'],
+      names: [],
+      mappings: 'AAAA,CCAA',
+      ignoreList: ignoreList,
+    });
+    var generator = SourceMapGenerator.fromSourceMap(consumer);
+    var json = generator.toJSON();
+    assert.deepEqual(json.sources, ['src/vendor.js', 'vendor.js']);
+    assert.deepEqual(json.ignoreList, ignoreList);
+    assert.deepEqual(
+      SourceMapConsumer.fromSourceMap(generator).ignoreList,
+      ignoreList
+    );
+  });
+});
+
+test('.fromSourceMap merges a repeated source, ignored if any copy is', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js', 'a.js', 'b.js'],
+    names: [],
+    mappings: 'AAAA,CCAA,CCAA',
+    ignoreList: [1],
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.sources, ['a.js', 'b.js']);
+  assert.deepEqual(json.ignoreList, [0]);
+});

@@ -18,6 +18,11 @@ export interface RawSourceMap extends StartOfSourceMap {
    */
   sourcesContent?: string[];
   mappings: string;
+  /**
+   * Indices into `sources` of the third-party sources. Left out when no source
+   * is ignored.
+   */
+  ignoreList?: number[];
 }
 
 /**
@@ -31,6 +36,10 @@ export interface RawSourceMapInput extends StartOfSourceMap {
   names?: string[];
   sourcesContent?: (string | null)[];
   mappings: string;
+  /** Indices into `sources` of the third-party sources. */
+  ignoreList?: number[];
+  /** Read when there's no `ignoreList`. Deprecated by `ignoreList`. */
+  x_google_ignoreList?: number[];
 }
 
 export interface RawSection {
@@ -104,6 +113,13 @@ export class SourceMapConsumer {
   /** Can have `null` entries at runtime: one for each source without content. */
   readonly sourcesContent: readonly string[] | null | undefined;
   readonly sources: readonly string[];
+  /**
+   * Indices into `sources` of the third-party sources, in ascending order.
+   * Empty when no source is ignored. Always an array at runtime. Typed as
+   * optional so that existing implementations and mocks of
+   * `SourceMapConsumer` still compile.
+   */
+  readonly ignoreList?: readonly number[];
 
   computeColumnSpans(): void;
   /**
