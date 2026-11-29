@@ -201,9 +201,11 @@ test('an ignoreList that is not an array is left out', () => {
 //    https://tc39.es/ecma426/#sec-GetOptionalListOfOptionalStrings
 //    A value of the wrong type is an optional error. The fallback is null for
 //    `file`, a `sources` entry and a `sourcesContent` entry, and "" for a
-//    `names` entry. Today the library coerces values with String() or keeps
-//    them as they are. The "consuming names and sources that are numbers"
-//    test in test-source-map-consumer.js pins that coercion for numbers.
+//    `names` entry. The library reads a `sourcesContent` entry of the wrong
+//    type as null. It keeps a `file` of the wrong type as it is, and coerces
+//    `sources` and `names` entries with String(); the "consuming names and
+//    sources that are numbers" test in test-source-map-consumer.js pins that
+//    coercion for numbers.
 // ---------------------------------------------------------------------------
 
 test(
@@ -280,21 +282,16 @@ test(
   }
 );
 
-test(
-  'a `sourcesContent` entry that is not a string or null becomes null',
-  major(
-    "an index map's sourceContentFor() would throw for such a source, where it returns the value today"
-  ),
-  () => {
-    assertThrowsOr(
-      () =>
-        new SourceMapConsumer(
-          basicMap({ sourcesContent: [1] })
-        ).sourceContentFor('a.js', true),
-      (content) => assert.equal(content, null)
-    );
-  }
-);
+test('a `sourcesContent` entry that is not a string or null becomes null', () => {
+  assertThrowsOr(
+    () =>
+      new SourceMapConsumer(basicMap({ sourcesContent: [1] })).sourceContentFor(
+        'a.js',
+        true
+      ),
+    (content) => assert.equal(content, null)
+  );
+});
 
 test(
   'a `file` that is not a string becomes null',
@@ -309,25 +306,9 @@ test(
   }
 );
 
-// Lock in the current results for a non-string `sourcesContent` entry and
-// `file`. Reading them as null, as the spec does, makes other calls throw for
-// maps that work today, so it waits for a major release.
-test('current behaviour: a `sourcesContent` entry that is not a string is kept (regression lock-in)', () => {
-  var map = basicMap({ sourcesContent: [1] });
-  var message =
-    'A non-string sourcesContent entry is no longer kept. Reading it as null ' +
-    "makes an index map's sourceContentFor() throw for that source, so it " +
-    'needs a major release. Then remove this lock-in and the major() above.';
-  assert.equal(new SourceMapConsumer(map).sourceContentFor('a.js'), 1, message);
-  assert.equal(
-    new SourceMapConsumer(
-      indexMap([{ offset: { line: 0, column: 0 }, map: map }])
-    ).sourceContentFor('a.js'),
-    1,
-    message
-  );
-});
-
+// Lock in the current result for a non-string `file`. Reading it as null, as
+// the spec does, makes applySourceMap() without a source file throw for maps
+// that work today, so it waits for a major release.
 test('current behaviour: a `file` that is not a string is kept (regression lock-in)', () => {
   var consumer = new SourceMapConsumer(basicMap({ file: 42 }));
   var message =
