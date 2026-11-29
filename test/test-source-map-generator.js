@@ -427,27 +427,109 @@ test('.fromSourceMap with a nested indexed map', () => {
   );
 });
 
-test(
-  '.fromSourceMap keeps each source its content with a relative sourceRoot',
-  { todo: true },
-  () => {
-    // The generator stores sources relative to the sourceRoot, then applies
-    // the sourceRoot again when it writes sourcesContent. src/vendor.js turns
-    // into vendor.js, so both sources get vendor.js's content: today this
-    // gives ['TWO', 'TWO'].
-    var consumer = new SourceMapConsumer({
+test('.fromSourceMap keeps each source its content with a relative sourceRoot', () => {
+  // The generator stores sources relative to the sourceRoot, then used to
+  // apply the sourceRoot again when it wrote sourcesContent. src/vendor.js
+  // turned into vendor.js, so both sources got vendor.js's content:
+  // ['TWO', 'TWO'].
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: 'src',
+    sources: ['src/vendor.js', 'vendor.js'],
+    sourcesContent: ['ONE', 'TWO'],
+    names: [],
+    mappings: 'AAAA,CCAA',
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.sources, ['src/vendor.js', 'vendor.js']);
+  assert.deepEqual(json.sourcesContent, ['ONE', 'TWO']);
+});
+
+test('.toJSON() finds the content of a source that includes the sourceRoot', () => {
+  var map = new SourceMapGenerator({ sourceRoot: 'src' });
+  map.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'src/a.js',
+  });
+  map.setSourceContent('src/a.js', 'A');
+  var json = map.toJSON();
+  assert.deepEqual(json.sources, ['src/a.js']);
+  assert.deepEqual(json.sourcesContent, ['A']);
+});
+
+test('.fromSourceMap keeps the content of a source that includes the sourceRoot', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: 'src',
+    sources: ['src/a.js'],
+    sourcesContent: ['A'],
+    names: [],
+    mappings: 'AAAA',
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.sources, ['src/a.js']);
+  assert.deepEqual(json.sourcesContent, ['A']);
+});
+
+test('.fromSourceMap keeps a source without content without content', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: 'src',
+    sources: ['src/a.js', 'a.js'],
+    sourcesContent: [null, 'B'],
+    names: [],
+    mappings: 'AAAA,CCAA',
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepStrictEqual(json.sourcesContent, [null, 'B']);
+});
+
+test('setSourceContent() after .fromSourceMap still sets the content', () => {
+  var generator = SourceMapGenerator.fromSourceMap(
+    new SourceMapConsumer({
       version: 3,
       sourceRoot: 'src',
-      sources: ['src/vendor.js', 'vendor.js'],
-      sourcesContent: ['ONE', 'TWO'],
+      sources: ['a.js'],
+      sourcesContent: ['A'],
+      names: [],
+      mappings: 'AAAA',
+    })
+  );
+  generator.setSourceContent('a.js', 'B');
+  assert.deepEqual(generator.toJSON().sourcesContent, ['B']);
+});
+
+test('applySourceMap with sources that include the sourceRoot twice', () => {
+  // applySourceMap() makes each source relative to the sourceRoot before it
+  // calls setSourceContent(), which does it again, and toJSON() looks the
+  // content up the same way. Looking up the exact source first would give
+  // ['B', 'B'].
+  var generator = new SourceMapGenerator({ sourceRoot: 'src', file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'bundle.js',
+  });
+  generator.addMapping({
+    generated: { line: 1, column: 1 },
+    original: { line: 1, column: 1 },
+    source: 'bundle.js',
+  });
+  generator.applySourceMap(
+    new SourceMapConsumer({
+      version: 3,
+      file: 'bundle.js',
+      sources: ['src/src/a.js', 'src/src/src/a.js'],
+      sourcesContent: ['A', 'B'],
       names: [],
       mappings: 'AAAA,CCAA',
-    });
-    var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-    assert.deepEqual(json.sources, ['src/vendor.js', 'vendor.js']);
-    assert.deepEqual(json.sourcesContent, ['ONE', 'TWO']);
-  }
-);
+    })
+  );
+  var json = generator.toJSON();
+  assert.deepEqual(json.sources, ['src/a.js', 'src/src/a.js']);
+  assert.deepEqual(json.sourcesContent, ['A', 'B']);
+});
 
 test('applySourceMap', () => {
   var node = new SourceNode(null, null, null, [
