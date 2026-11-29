@@ -261,7 +261,7 @@ test('a `file` that is not a string becomes null', { todo: true }, () => {
 // ---------------------------------------------------------------------------
 
 // The spec only defines decoding. An encoder that accepts values outside the
-// range above writes maps that a conformant consumer has to reject.
+// range above loses them silently: encode(2^31) is "A", which decodes to 0.
 test(
   'VLQ encode should throw on values outside [-2^31, 2^31 - 1]',
   { todo: true },
@@ -271,11 +271,13 @@ test(
   }
 );
 
+// -2^31 is in range, written as "negative zero" (below), so the limit is on
+// the unsigned VLQ value: the magnitude shifted left, plus the sign bit.
 test(
-  'VLQ decode should throw on values with |value| >= 2^31',
+  'VLQ decode should throw when the unsigned VLQ value is 2^32 or more',
   { todo: true },
   () => {
-    // 9 continuation digits and a terminator encode 2^44, far above 2^31.
+    // 9 continuation digits and a terminator encode 2^44, far above 2^32.
     var tooBig = 'gggggggggB';
     var out = {};
     assert.throws(() => base64VLQ.decode(tooBig, 0, out));
@@ -286,6 +288,20 @@ test('VLQ "negative zero" (B) decodes to -2^31', { todo: true }, () => {
   var out = {};
   base64VLQ.decode('B', 0, out);
   assert.equal(out.value, -Math.pow(2, 31));
+});
+
+// Lock in the current result, so that changing it, which changes results for
+// maps that decode today, is a deliberate decision.
+test('current behaviour: VLQ "B" decodes to -0 (regression lock-in)', () => {
+  var out = {};
+  ['B', 'hA'].forEach((encoded) => {
+    base64VLQ.decode(encoded, 0, out);
+    assert.ok(
+      Object.is(out.value, -0),
+      'When this assertion starts failing, "negative zero" has been changed. ' +
+        'Remove this regression lock-in and un-todo the spec test above.'
+    );
+  });
 });
 
 test('VLQ encode/decode round-trips values up to 2^31 - 1', () => {
