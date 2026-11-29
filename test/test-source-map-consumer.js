@@ -2786,6 +2786,119 @@ test('sourceContentFor returnNullOnMissing on indexed source map', () => {
   assert.equal(map.sourceContentFor('three.js', true), null);
 });
 
+function indexMapOf(maps) {
+  return {
+    version: 3,
+    sections: maps.map(function (map, i) {
+      return { offset: { line: i, column: 0 }, map: map };
+    }),
+  };
+}
+
+var mapWithContent = {
+  version: 3,
+  sources: ['a.js'],
+  sourcesContent: ['A'],
+  names: [],
+  mappings: 'AAAA',
+};
+
+// IndexedSourceMapConsumer#sourceContentFor() used to throw for a source in
+// the map without content, unless asked to return null.
+// BasicSourceMapConsumer's returns null for it.
+test('sourceContentFor on an indexed source map gives null for a source without content', () => {
+  [
+    // No sourcesContent.
+    { version: 3, sources: ['b.js'], names: [], mappings: 'AAAA' },
+    // A null entry.
+    {
+      version: 3,
+      sources: ['b.js'],
+      sourcesContent: [null],
+      names: [],
+      mappings: 'AAAA',
+    },
+    // A source without mappings.
+    {
+      version: 3,
+      sources: ['c.js', 'b.js'],
+      sourcesContent: ['C', null],
+      names: [],
+      mappings: 'AAAA',
+    },
+  ].forEach(function (map) {
+    var consumer = new SourceMapConsumer(indexMapOf([mapWithContent, map]));
+    assert.strictEqual(consumer.sourceContentFor('b.js'), null);
+    var nested = new SourceMapConsumer(
+      indexMapOf([mapWithContent, indexMapOf([map])])
+    );
+    assert.strictEqual(nested.sourceContentFor('b.js'), null);
+  });
+});
+
+test('sourceContentFor on an indexed source map gives null for every source without content, by its name in `sources`', () => {
+  var withoutContent = {
+    version: 3,
+    sourceRoot: 'src',
+    sources: ['b.js'],
+    names: [],
+    mappings: 'AAAA',
+  };
+  [undefined, 'https://example.com/js/out.js.map'].forEach(function (url) {
+    var consumer = new SourceMapConsumer(
+      indexMapOf([mapWithContent, withoutContent]),
+      url
+    );
+    consumer.sources.forEach(function (source) {
+      assert.strictEqual(
+        consumer.sourceContentFor(source),
+        consumer.sourceContentFor(source, true)
+      );
+    });
+    assert.strictEqual(consumer.sourceContentFor(consumer.sources[1]), null);
+  });
+});
+
+test('sourceContentFor on an indexed source map still throws for a source that is not in it', () => {
+  var withoutContent = {
+    version: 3,
+    sources: ['b.js'],
+    names: [],
+    mappings: 'AAAA',
+  };
+  // BasicSourceMapConsumer returns null for any source when the map has no
+  // sourcesContent. An indexed map still throws when no section has the
+  // source, even if a section has no sourcesContent.
+  [
+    indexMapOf([mapWithContent, withoutContent]),
+    indexMapOf([mapWithContent, indexMapOf([withoutContent])]),
+    indexMapOf([withoutContent]),
+  ].forEach(function (map) {
+    var consumer = new SourceMapConsumer(map);
+    assert.throws(function () {
+      consumer.sourceContentFor('nope.js');
+    }, /"nope.js" is not in the SourceMap/);
+    assert.strictEqual(consumer.sourceContentFor('nope.js', true), null);
+  });
+});
+
+test('sourceContentFor on an indexed source map does not parse the mappings', () => {
+  var consumer = new SourceMapConsumer(
+    indexMapOf([
+      mapWithContent,
+      { version: 3, sources: ['b.js'], names: [], mappings: 'AAAA' },
+    ])
+  );
+  assert.strictEqual(consumer.sourceContentFor('b.js'), null);
+  assert.throws(function () {
+    consumer.sourceContentFor('nope.js');
+  });
+  assert.strictEqual(consumer.__generatedMappings, null);
+  consumer._sections.forEach(function (section) {
+    assert.strictEqual(section.consumer.__generatedMappings, null);
+  });
+});
+
 test('eachMapping throws on unknown order', () => {
   var map = new SourceMapConsumer(util.testMap);
   assert.throws(
