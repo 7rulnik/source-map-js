@@ -378,27 +378,36 @@ test(
   }
 );
 
-test(
-  '.fromSourceMap keeps each source its content with a relative sourceRoot',
-  { todo: true },
-  () => {
-    // The generator stores sources relative to the sourceRoot, then applies
-    // the sourceRoot again when it writes sourcesContent. src/vendor.js turns
-    // into vendor.js, so both sources get vendor.js's content: today this
-    // gives ['TWO', 'TWO'].
-    var consumer = new SourceMapConsumer({
-      version: 3,
-      sourceRoot: 'src',
-      sources: ['src/vendor.js', 'vendor.js'],
-      sourcesContent: ['ONE', 'TWO'],
-      names: [],
-      mappings: 'AAAA,CCAA',
-    });
-    var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-    assert.deepEqual(json.sources, ['src/vendor.js', 'vendor.js']);
-    assert.deepEqual(json.sourcesContent, ['ONE', 'TWO']);
-  }
-);
+test('.fromSourceMap keeps each source its content with a relative sourceRoot', () => {
+  // The generator stores sources relative to the sourceRoot, then used to
+  // apply the sourceRoot again when it wrote sourcesContent. src/vendor.js
+  // turned into vendor.js, so both sources got vendor.js's content:
+  // ['TWO', 'TWO'].
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: 'src',
+    sources: ['src/vendor.js', 'vendor.js'],
+    sourcesContent: ['ONE', 'TWO'],
+    names: [],
+    mappings: 'AAAA,CCAA',
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.sources, ['src/vendor.js', 'vendor.js']);
+  assert.deepEqual(json.sourcesContent, ['ONE', 'TWO']);
+});
+
+test('.toJSON() finds the content of a source that includes the sourceRoot', () => {
+  var map = new SourceMapGenerator({ sourceRoot: 'src' });
+  map.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'src/a.js',
+  });
+  map.setSourceContent('src/a.js', 'A');
+  var json = map.toJSON();
+  assert.deepEqual(json.sources, ['src/a.js']);
+  assert.deepEqual(json.sourcesContent, ['A']);
+});
 
 test('applySourceMap', () => {
   var node = new SourceNode(null, null, null, [
