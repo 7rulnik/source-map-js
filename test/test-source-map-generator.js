@@ -969,3 +969,34 @@ test('adding invalid mappings with ignoreInvalidMapping', () => {
   var serialized = JSON.parse(map.toString());
   assert.equal(serialized.mappings, '');
 });
+
+test('.toJSON() leaves out ignoreList when no source is ignored', () => {
+  var json = SourceMapGenerator.fromSourceMap(
+    new SourceMapConsumer(util.testMap)
+  ).toJSON();
+  assert.equal('ignoreList' in json, false);
+});
+
+test('.fromSourceMap keeps ignored sources ignored when it reorders sources', () => {
+  // The generator lists sources in the order the mappings use them, so
+  // vendor.js comes first here.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: '/root',
+    sources: ['app.js', 'vendor.js', 'lib.js'],
+    names: [],
+    mappings: 'ACAA,CDAA,CEAA',
+    ignoreList: [1, 2],
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.sources, ['vendor.js', 'app.js', 'lib.js']);
+  assert.deepEqual(json.ignoreList, [0, 2]);
+});
+
+test('.fromSourceMap accepts a consumer without ignoreList', () => {
+  // Such as one from a version of source-map-js before ignoreList.
+  var consumer = new SourceMapConsumer(util.testMap);
+  delete consumer.ignoreList;
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.equal('ignoreList' in json, false);
+});

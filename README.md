@@ -50,6 +50,7 @@ This is a library to generate and consume the source map format
 - [API](#api)
   - [SourceMapConsumer](#sourcemapconsumer)
     - [new SourceMapConsumer(rawSourceMap)](#new-sourcemapconsumerrawsourcemap)
+    - [SourceMapConsumer.prototype.ignoreList](#sourcemapconsumerprototypeignorelist)
     - [SourceMapConsumer.prototype.computeColumnSpans()](#sourcemapconsumerprototypecomputecolumnspans)
     - [SourceMapConsumer.prototype.originalPositionFor(generatedPosition)](#sourcemapconsumerprototypeoriginalpositionforgeneratedposition)
     - [SourceMapConsumer.prototype.generatedPositionFor(originalPosition)](#sourcemapconsumerprototypegeneratedpositionfororiginalposition)
@@ -231,8 +232,29 @@ following attributes:
 
 - `file`: Optional. The generated filename this source map is associated with.
 
+- `ignoreList`: Optional. An array of indices into `sources` of the sources
+  that are third-party code, which debuggers can skip. If it's missing, the
+  deprecated `x_google_ignoreList` is read instead.
+
 ```js
 var consumer = new sourceMap.SourceMapConsumer(rawSourceMapJsonData);
+```
+
+#### SourceMapConsumer.prototype.ignoreList
+
+The indices into `sources` of the sources that are third-party code, in
+ascending order. It comes from the map's `ignoreList`, or `x_google_ignoreList`
+if there's no `ignoreList`, without the entries that aren't the index of a
+source. For an indexed source map, it covers the sources of every section. It's
+empty when no source is ignored.
+
+```js
+consumer.sources;
+// [ 'http://example.com/www/js/app.js',
+//   'http://example.com/www/js/vendor.js' ]
+
+consumer.ignoreList;
+// [ 1 ]
 ```
 
 #### SourceMapConsumer.prototype.computeColumnSpans()
@@ -496,6 +518,9 @@ Creates a new `SourceMapGenerator` from an existing `SourceMapConsumer` instance
 - `sourceMapConsumer` The SourceMap.
 
 - `sourceMapGeneratorOptions` options that will be passed to the SourceMapGenerator constructor which used under the hood.
+
+The sources in the consumer's `ignoreList` stay ignored: the generator writes
+them to `ignoreList` too.
 
 ```js
 var generator = sourceMap.SourceMapGenerator.fromSourceMap(consumer, {

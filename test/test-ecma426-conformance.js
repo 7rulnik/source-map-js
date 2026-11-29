@@ -102,51 +102,66 @@ function assertThrowsOr(fn, check) {
 //    if `ignoreList` is not present."
 // ---------------------------------------------------------------------------
 
-test(
-  'consumer should expose ignoreList from the source map',
-  { todo: true },
-  () => {
-    var map = new SourceMapConsumer({
-      version: 3,
-      sources: ['app.js', 'vendor.js'],
-      names: [],
-      mappings: '',
-      ignoreList: [1],
-    });
-    assert.deepEqual(map.ignoreList, [1]);
-  }
-);
+test('consumer should expose ignoreList from the source map', () => {
+  var map = new SourceMapConsumer({
+    version: 3,
+    sources: ['app.js', 'vendor.js'],
+    names: [],
+    mappings: '',
+    ignoreList: [1],
+  });
+  assert.deepEqual(map.ignoreList, [1]);
+});
 
-test(
-  'consumer should fall back to x_google_ignoreList when ignoreList is absent',
-  { todo: true },
-  () => {
-    var map = new SourceMapConsumer({
-      version: 3,
-      sources: ['app.js', 'vendor.js'],
-      names: [],
-      mappings: '',
-      x_google_ignoreList: [1],
-    });
-    assert.deepEqual(map.ignoreList, [1]);
-  }
-);
+test('consumer should fall back to x_google_ignoreList when ignoreList is absent', () => {
+  var map = new SourceMapConsumer({
+    version: 3,
+    sources: ['app.js', 'vendor.js'],
+    names: [],
+    mappings: '',
+    x_google_ignoreList: [1],
+  });
+  assert.deepEqual(map.ignoreList, [1]);
+});
 
-test(
-  'generator should preserve ignoreList through fromSourceMap round-trip',
-  { todo: true },
-  () => {
-    var consumer = new SourceMapConsumer({
-      version: 3,
-      sources: ['app.js', 'vendor.js'],
-      names: [],
-      mappings: '',
-      ignoreList: [1],
-    });
-    var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
-    assert.deepEqual(json.ignoreList, [json.sources.indexOf('vendor.js')]);
-  }
-);
+test('generator should preserve ignoreList through fromSourceMap round-trip', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['app.js', 'vendor.js'],
+    names: [],
+    mappings: '',
+    ignoreList: [1],
+  });
+  var json = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.deepEqual(json.ignoreList, [json.sources.indexOf('vendor.js')]);
+});
+
+test('an empty ignoreList takes precedence over x_google_ignoreList', () => {
+  var map = new SourceMapConsumer(
+    basicMap({ ignoreList: [], x_google_ignoreList: [0] })
+  );
+  assert.deepEqual(map.ignoreList, []);
+});
+
+// GetOptionalListOfArrayIndexes: an entry that isn't a non-negative integer,
+// or a list that isn't an array, is an optional error. Without the error, the
+// entry or the list is left out. An index past the end of `sources` matches
+// no source.
+// https://tc39.es/ecma426/#sec-DecodeSourceMap
+test('ignoreList entries that are not the index of a source are left out', () => {
+  var map = new SourceMapConsumer(
+    basicMap({
+      sources: ['a.js', 'b.js', 'c.js'],
+      ignoreList: [2, -1, 3, 0.5, '1', null, 2, 0],
+    })
+  );
+  assert.deepEqual(map.ignoreList, [0, 2]);
+});
+
+test('an ignoreList that is not an array is left out', () => {
+  var map = new SourceMapConsumer(basicMap({ ignoreList: 0 }));
+  assert.deepEqual(map.ignoreList, []);
+});
 
 // ---------------------------------------------------------------------------
 // 2. Values of `file`, `sources`, `sourcesContent` and `names`

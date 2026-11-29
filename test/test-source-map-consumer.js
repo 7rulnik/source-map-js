@@ -2572,3 +2572,58 @@ test('SourceMapConsumer.prototype._parseMappings must be implemented by subclass
     /Subclasses must implement _parseMappings/
   );
 });
+
+test('ignoreList is empty when the map has none', () => {
+  assert.deepEqual(new SourceMapConsumer(util.testMap).ignoreList, []);
+  assert.deepEqual(new SourceMapConsumer(util.indexedTestMap).ignoreList, []);
+});
+
+test('ignoreList of an indexed map covers the sources of every section', () => {
+  function section(line, map) {
+    return {
+      offset: { line: line, column: 0 },
+      map: Object.assign({ version: 3, names: [], mappings: '' }, map),
+    };
+  }
+  var map = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      section(0, { sources: ['a.js', 'vendor-1.js'], ignoreList: [1] }),
+      section(1, {
+        sources: ['b.js', 'vendor-2.js'],
+        x_google_ignoreList: [1],
+      }),
+      section(2, { sources: ['c.js'] }),
+      section(3, {
+        sections: [
+          section(0, { sources: ['vendor-3.js', 'd.js'], ignoreList: [0] }),
+        ],
+      }),
+    ],
+  });
+  assert.deepEqual(map.sources, [
+    'a.js',
+    'vendor-1.js',
+    'b.js',
+    'vendor-2.js',
+    'c.js',
+    'vendor-3.js',
+    'd.js',
+  ]);
+  assert.deepEqual(map.ignoreList, [1, 3, 5]);
+});
+
+test('ignoreList survives SourceMapConsumer.fromSourceMap', () => {
+  var generator = SourceMapGenerator.fromSourceMap(
+    new SourceMapConsumer({
+      version: 3,
+      sources: ['app.js', 'vendor.js'],
+      names: [],
+      mappings: 'AAAA,CCAA',
+      ignoreList: [1],
+    })
+  );
+  var consumer = SourceMapConsumer.fromSourceMap(generator);
+  assert.deepEqual(consumer.sources, ['app.js', 'vendor.js']);
+  assert.deepEqual(consumer.ignoreList, [1]);
+});
