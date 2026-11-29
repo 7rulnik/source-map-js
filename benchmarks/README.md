@@ -126,8 +126,10 @@ differences, and this suite isn't.
   same other one. A cell is the median of `--runs` processes (default 5).
 - **Memory is measured in a fresh process** with one consumer that has
   answered a query in each direction, so its lazy indexes exist. It counts the
-  JS heap, memory V8 tracks outside it (ArrayBuffers), and WebAssembly memory,
-  which `process.memoryUsage()` leaves out. WebAssembly memory never shrinks,
+  JS heap, memory V8 tracks outside it (ArrayBuffers), and WebAssembly memory.
+  Node 22 and 24 include WebAssembly memory in `process.memoryUsage().external`
+  and Node 26 leaves it out, so it's added only when it's missing (checked by
+  growing a throwaway `WebAssembly.Memory`). WebAssembly memory never shrinks,
   so for source-map 0.8 the number is the most it used at once, temporary
   buffers included.
 

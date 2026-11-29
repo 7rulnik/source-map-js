@@ -6,13 +6,15 @@
 //   node --expose-gc benchmarks/memory.js <lib> <fixture>
 //
 // It counts the JS heap, memory outside the heap that V8 knows about
-// (external: ArrayBuffers, Buffers), and WebAssembly memory, which
-// process.memoryUsage() leaves out. The JSON string the consumer is created
-// from is in memory before and after, so it isn't counted.
+// (external: ArrayBuffers, Buffers), and WebAssembly memory. The JSON string
+// the consumer is created from is in memory before and after, so it isn't
+// counted.
 
 const { loadFixture } = require('./fixtures');
 const { hasSource } = require('./helpers');
 const { findLib } = require('./libs');
+
+const WASM_PAGE = 64 * 1024;
 
 function settle() {
   for (let i = 0; i < 3; i++) global.gc();
@@ -20,7 +22,17 @@ function settle() {
 
 async function used(lib) {
   const { heapUsed, external } = process.memoryUsage();
-  return heapUsed + external + (await lib.nonHeapBytes());
+  return { js: heapUsed + external, wasm: await lib.wasmBytes() };
+}
+
+// Node 22 and 24 count WebAssembly memory in process.memoryUsage().external,
+// Node 26 doesn't. Grows a throwaway memory by one page to see which this one
+// does. It runs after the measurement, so the page isn't in it.
+function externalIncludesWasm() {
+  const memory = new WebAssembly.Memory({ initial: 0 });
+  const before = process.memoryUsage().external;
+  memory.grow(1);
+  return process.memoryUsage().external - before >= WASM_PAGE / 2;
 }
 
 // The JSON string and a query in each direction, so every lazy index gets
@@ -67,10 +79,13 @@ async function main() {
   settle();
   const after = await used(lib);
 
+  let bytes = after.js - before.js;
+  if (!externalIncludesWasm()) bytes += after.wasm - before.wasm;
+
   // Uses the consumer after the measurement, so it's still reachable.
   process.stdout.write(
     JSON.stringify({
-      bytes: after - before,
+      bytes,
       sources: lib.sources(consumer).length,
     }) + '\n'
   );

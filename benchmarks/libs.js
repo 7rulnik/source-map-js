@@ -28,7 +28,7 @@ function sourceMapApi({ SourceMapConsumer, SourceMapGenerator }) {
     generator: (options) => new SourceMapGenerator(options),
     addMapping: (g, m) => g.addMapping(m),
     toString: (g) => g.toString(),
-    nonHeapBytes: async () => 0,
+    wasmBytes: async () => 0,
   };
 }
 
@@ -61,10 +61,9 @@ const LIBS = [
         async: true,
         consumer: (text) => new lib.SourceMapConsumer(text),
         destroy: (c) => c.destroy(),
-        // WebAssembly memory isn't in process.memoryUsage(). It only grows,
-        // so its size is the most the consumers have used at once.
-        nonHeapBytes: async () =>
-          (await wasm()).exports.memory.buffer.byteLength,
+        // It only grows, so its size is the most the consumers have used at
+        // once. memory.js adds it when process.memoryUsage() leaves it out.
+        wasmBytes: async () => (await wasm()).exports.memory.buffer.byteLength,
       };
     },
   },
@@ -100,7 +99,7 @@ const LIBS = [
         generator: (options) => new gm.GenMapping(options),
         addMapping: (g, m) => gm.addMapping(g, m),
         toString: (g) => JSON.stringify(gm.toEncodedMap(g)),
-        nonHeapBytes: async () => 0,
+        wasmBytes: async () => 0,
       };
     },
   },

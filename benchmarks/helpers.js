@@ -47,7 +47,9 @@ function mixMapping(h, m, full) {
 }
 
 // Picks `count` segments: at random (seeded) when `rand` is given, otherwise
-// evenly spaced in generated order. Returns [lineIndex, segment] pairs.
+// in generated order, evenly spaced. A fixture with fewer than `count`
+// segments gets every segment in turn, starting over from the first, so
+// every fixture gets `count` queries. Returns [lineIndex, segment] pairs.
 function pickSegments(lines, count, rand, filter = () => true) {
   const lineOf = [];
   const segmentOf = [];
@@ -59,12 +61,14 @@ function pickSegments(lines, count, rand, filter = () => true) {
     }
   }
   const total = lineOf.length;
-  const n = total === 0 ? 0 : rand ? count : Math.min(count, total);
+  const n = total === 0 ? 0 : count;
   const picked = [];
   for (let k = 0; k < n; k++) {
     const index = rand
       ? Math.floor(rand() * total)
-      : Math.floor((k * total) / n);
+      : total < n
+        ? k % total
+        : Math.floor((k * total) / n);
     picked.push([lineOf[index], lines[lineOf[index]][segmentOf[index]]]);
   }
   return picked;
