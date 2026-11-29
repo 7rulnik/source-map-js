@@ -554,8 +554,14 @@ test('section with extra unknown properties is accepted', () => {
 //    object, an offset that isn't an integer and a section map that fails to
 //    decode are optional errors, with fallbacks: skip the section, use 0,
 //    skip the section. The column offset only applies to mappings on the
-//    section's first line.
+//    section's first line. `file` is read as in a regular source map.
 // ---------------------------------------------------------------------------
+
+test('an index map reads `file`', { todo: true }, () => {
+  var map = indexMap([{ offset: { line: 0, column: 0 }, map: basicMap({}) }]);
+  map.file = 'out.js';
+  assert.equal(new SourceMapConsumer(map).file, 'out.js');
+});
 
 test('the section column offset only applies to the first line of the section', () => {
   var map = indexMap([

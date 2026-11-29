@@ -764,6 +764,77 @@ test('eachMapping for indexed source maps', () => {
   });
 });
 
+// Every mapping as
+// [generatedLine, generatedColumn, source, originalLine, originalColumn, name].
+function mappingsOf(map) {
+  var mappings = [];
+  new SourceMapConsumer(map).eachMapping(function (m) {
+    mappings.push([
+      m.generatedLine,
+      m.generatedColumn,
+      m.source,
+      m.originalLine,
+      m.originalColumn,
+      m.name,
+    ]);
+  });
+  return mappings;
+}
+
+function inOneSection(map) {
+  return {
+    version: 3,
+    sections: [{ offset: { line: 0, column: 0 }, map: map }],
+  };
+}
+
+// IndexedSourceMapConsumer#eachMapping() drops the name of every mapping
+// that uses the first entry of a section's `names`: it checks
+// `if (mapping.name)`, and that index is 0. originalPositionFor() asks the
+// section's own consumer, so it has the name.
+test(
+  'eachMapping on an indexed source map keeps names at index 0',
+  { todo: true },
+  () => {
+    var map = {
+      version: 3,
+      sources: ['a.js'],
+      names: ['first', 'second'],
+      mappings: 'AAAAA,CAAAC',
+    };
+    var expected = [
+      [1, 0, 'a.js', 1, 0, 'first'],
+      [1, 1, 'a.js', 1, 0, 'second'],
+    ];
+    assert.deepStrictEqual(mappingsOf(map), expected);
+    assert.deepStrictEqual(mappingsOf(inOneSection(map)), expected);
+  }
+);
+
+// IndexedSourceMapConsumer#eachMapping() gives a mapping without a source (a
+// segment with only a generated column) the source ".": ArraySet#at(null)
+// returns undefined, because null >= 0, and util.computeSourceURL() turns
+// that into ".". SourceMapGenerator.fromSourceMap() then throws on the
+// mapping: it has a source but no original line and column.
+test(
+  'eachMapping on an indexed source map gives a mapping without a source a null source',
+  { todo: true },
+  () => {
+    var map = {
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: 'A,CAAA',
+    };
+    var expected = [
+      [1, 0, null, null, null, null],
+      [1, 1, 'a.js', 1, 0, null],
+    ];
+    assert.deepStrictEqual(mappingsOf(map), expected);
+    assert.deepStrictEqual(mappingsOf(inOneSection(map)), expected);
+  }
+);
+
 test('iterating over mappings in a different order', () => {
   var map = new SourceMapConsumer(util.testMap);
   var previousLine = -Infinity;
