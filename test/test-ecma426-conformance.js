@@ -282,7 +282,9 @@ test(
 
 test(
   'a `sourcesContent` entry that is not a string or null becomes null',
-  { todo: true },
+  major(
+    "an index map's sourceContentFor() would throw for such a source, where it returns the value today"
+  ),
   () => {
     assertThrowsOr(
       () =>
@@ -294,12 +296,18 @@ test(
   }
 );
 
-test('a `file` that is not a string becomes null', { todo: true }, () => {
-  assertThrowsOr(
-    () => new SourceMapConsumer(basicMap({ file: 42 })).file,
-    (file) => assert.equal(file, null)
-  );
-});
+test(
+  'a `file` that is not a string becomes null',
+  major(
+    'applySourceMap() without a source file would throw for such a map, where it runs today'
+  ),
+  () => {
+    assertThrowsOr(
+      () => new SourceMapConsumer(basicMap({ file: 42 })).file,
+      (file) => assert.equal(file, null)
+    );
+  }
+);
 
 // ---------------------------------------------------------------------------
 // 3. Base64 VLQ
