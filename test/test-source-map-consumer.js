@@ -2798,6 +2798,69 @@ test('BasicSourceMapConsumer sorts a large line (n>=20) whose generated columns 
   assert.deepStrictEqual(sortedColumns(consumer), expected);
 });
 
+// Encodes lines of [generated column, source, original line, original column]
+// segments, all absolute and 0-based.
+function encodeSegmentLines(lines) {
+  var previousSource = 0;
+  var previousLine = 0;
+  var previousColumn = 0;
+  return lines
+    .map(function (segments) {
+      var previousGenerated = 0;
+      return segments
+        .map(function (s) {
+          var out =
+            base64VLQ.encode(s[0] - previousGenerated) +
+            base64VLQ.encode(s[1] - previousSource) +
+            base64VLQ.encode(s[2] - previousLine) +
+            base64VLQ.encode(s[3] - previousColumn);
+          previousGenerated = s[0];
+          previousSource = s[1];
+          previousLine = s[2];
+          previousColumn = s[3];
+          return out;
+        })
+        .join(',');
+    })
+    .join(';');
+}
+
+test('BasicSourceMapConsumer sorts a line with a repeated generated column by source and original position', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js', 'b.js'],
+    names: [],
+    mappings: encodeSegmentLines([
+      // A decreasing column.
+      [
+        [5, 0, 0, 0],
+        [2, 0, 1, 0],
+      ],
+      // Column 3 three times, then a later column.
+      [
+        [3, 1, 0, 0],
+        [3, 0, 2, 0],
+        [3, 0, 0, 0],
+        [7, 0, 0, 0],
+      ],
+    ]),
+  });
+  assert.deepStrictEqual(
+    consumer._generatedMappings.map(function (m) {
+      return [m.generatedLine, m.generatedColumn, m.source, m.originalLine];
+    }),
+    [
+      [1, 2, 0, 2],
+      [1, 5, 0, 1],
+      // Same column: by source index, then by original line.
+      [2, 3, 0, 1],
+      [2, 3, 0, 3],
+      [2, 3, 1, 1],
+      [2, 7, 0, 1],
+    ]
+  );
+});
+
 test('BasicSourceMapConsumer sorts originalMappings when generated and original orders disagree', () => {
   // Segment 1: genCol=0, srcIdx=0, origLineDelta=10 (→ origLine 11), origCol=0
   // Segment 2: genColDelta=5, srcIdxDelta=0, origLineDelta=-5 (→ origLine 6), origCol=0
