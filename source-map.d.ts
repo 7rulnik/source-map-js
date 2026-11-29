@@ -115,9 +115,11 @@ export class SourceMapConsumer {
   readonly sources: readonly string[];
   /**
    * Indices into `sources` of the third-party sources, in ascending order.
-   * Empty when no source is ignored.
+   * Empty when no source is ignored. Always an array at runtime. Typed as
+   * optional so that existing implementations and mocks of
+   * `SourceMapConsumer` still compile.
    */
-  readonly ignoreList: readonly number[];
+  readonly ignoreList?: readonly number[];
 
   computeColumnSpans(): void;
   /**
