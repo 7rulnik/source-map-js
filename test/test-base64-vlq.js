@@ -33,6 +33,10 @@ test('specific encoded forms', () => {
     [33000, 'wugC'],
     [34000, 'gtiC'],
     [35000, 'wrkC'],
+    // The spec's range ends at 2^31 - 1. From 2^30 on, all 32 bits are used.
+    [Math.pow(2, 30), 'ggggggC'],
+    [Math.pow(2, 31) - 1, '+/////D'],
+    [-(Math.pow(2, 31) - 1), '//////D'],
   ];
   var result = {};
   vectors.forEach(([value, encoded]) => {
@@ -91,4 +95,34 @@ test('wide-range encoding and decoding', () => {
     assert.equal(result.value, i, 'roundtrip failed for ' + i);
     assert.equal(result.rest, str.length);
   });
+});
+
+test('encoding and decoding around 2^30 and 2^31', () => {
+  var result = {};
+  [
+    Math.pow(2, 30) - 1,
+    Math.pow(2, 30),
+    Math.pow(2, 30) + 1,
+    Math.pow(2, 31) - 2,
+    Math.pow(2, 31) - 1,
+  ].forEach((magnitude) => {
+    [magnitude, -magnitude].forEach((value) => {
+      var str = base64VLQ.encode(value);
+      base64VLQ.decode(str, 0, result);
+      assert.equal(result.value, value, 'roundtrip failed for ' + value);
+      assert.equal(result.rest, str.length);
+    });
+  });
+});
+
+test('decoding a large value from the middle of a string', () => {
+  // 0, 2^31 - 1, 1: decode reads from aIndex and stops after the value.
+  var str = 'A' + '+/////D' + 'C';
+  var result = {};
+  base64VLQ.decode(str, 1, result);
+  assert.equal(result.value, Math.pow(2, 31) - 1);
+  assert.equal(result.rest, 8);
+  base64VLQ.decode(str, result.rest, result);
+  assert.equal(result.value, 1);
+  assert.equal(result.rest, 9);
 });

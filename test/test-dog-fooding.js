@@ -471,3 +471,62 @@ test('eating our own dog food', () => {
     true
   );
 });
+
+test('mapping deltas from 2^30 up to 2^31 - 1 survive a round trip', () => {
+  // `mappings` stores each value as a delta from the previous one, so this
+  // map has deltas of 2^31 - 1, -(2^31 - 1) and 2^30. Original lines are
+  // 1-based, so line 2^31 is stored as 2^31 - 1.
+  var max = Math.pow(2, 31) - 1;
+  var half = Math.pow(2, 30);
+  var smg = new SourceMapGenerator();
+  smg.addMapping({
+    source: 'a.js',
+    original: { line: max + 1, column: max },
+    generated: { line: 1, column: max },
+  });
+  smg.addMapping({
+    source: 'a.js',
+    original: { line: 1, column: 0 },
+    generated: { line: 2, column: 0 },
+  });
+  smg.addMapping({
+    source: 'a.js',
+    original: { line: half + 1, column: half },
+    generated: { line: 2, column: half },
+  });
+
+  var consumer = new SourceMapConsumer(smg.toString());
+  var mappings = [];
+  consumer.eachMapping(function (m) {
+    mappings.push([
+      m.generatedLine,
+      m.generatedColumn,
+      m.originalLine,
+      m.originalColumn,
+    ]);
+  });
+  assert.deepEqual(mappings, [
+    [1, max, max + 1, max],
+    [2, 0, 1, 0],
+    [2, half, half + 1, half],
+  ]);
+
+  assert.deepEqual(consumer.originalPositionFor({ line: 1, column: max }), {
+    source: 'a.js',
+    line: max + 1,
+    column: max,
+    name: null,
+  });
+  assert.deepEqual(
+    consumer.originalPositionFor({ line: 2, column: half + 5 }),
+    { source: 'a.js', line: half + 1, column: half, name: null }
+  );
+  assert.deepEqual(
+    consumer.generatedPositionFor({
+      source: 'a.js',
+      line: max + 1,
+      column: max,
+    }),
+    { line: 1, column: max, lastColumn: null }
+  );
+});
