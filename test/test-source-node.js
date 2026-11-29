@@ -461,7 +461,7 @@ test('.fromStringWithSourceMap() third argument with code that has no original p
     node.walk(function (chunk, original) {
       chunks.push([chunk, original.source]);
     });
-    assert.deepEqual(chunks, [
+    assert.deepStrictEqual(chunks, [
       ['x', null],
       ['y', 'prefix/a.js'],
     ]);
