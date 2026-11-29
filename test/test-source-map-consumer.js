@@ -2859,6 +2859,99 @@ test('sourceContentFor on an indexed source map gives null for every source with
   });
 });
 
+// BasicSourceMapConsumer#sourceContentFor() also finds a source by two more
+// names when the sourceRoot is a URL: a file:// URL for a file: sourceRoot,
+// and a name without the leading "/" for a sourceRoot without a path.
+test('sourceContentFor on an indexed source map gives null for a source without content under any name', () => {
+  [
+    {
+      sourceRoot: 'http://example.com/',
+      sources: ['/a.js'],
+      query: 'a.js',
+    },
+    {
+      sourceRoot: 'file:///root',
+      sources: ['/elsewhere/a.js'],
+      query: 'file:///elsewhere/a.js',
+    },
+  ].forEach(function (c) {
+    // A section with another source, to nest the map in.
+    var otherSource = {
+      version: 3,
+      sources: ['other.js'],
+      sourcesContent: ['O'],
+      names: [],
+      mappings: 'AAAA',
+    };
+    [null, undefined].forEach(function (content) {
+      var map = {
+        version: 3,
+        sourceRoot: c.sourceRoot,
+        sources: c.sources,
+        names: [],
+        mappings: '',
+      };
+      if (content === null) {
+        map.sourcesContent = [null];
+      }
+      var withContent = Object.assign({}, map, { sourcesContent: ['X'] });
+      assert.strictEqual(
+        new SourceMapConsumer(map).sourceContentFor(c.query),
+        null
+      );
+      assert.strictEqual(
+        new SourceMapConsumer(indexMapOf([withContent])).sourceContentFor(
+          c.query
+        ),
+        'X'
+      );
+      assert.strictEqual(
+        new SourceMapConsumer(indexMapOf([map])).sourceContentFor(c.query),
+        null
+      );
+      assert.strictEqual(
+        new SourceMapConsumer(
+          indexMapOf([otherSource, indexMapOf([map])])
+        ).sourceContentFor(c.query),
+        null
+      );
+    });
+  });
+});
+
+test('sourceContentFor on an indexed source map takes the content from any section with the source', () => {
+  var withoutContent = {
+    version: 3,
+    sources: ['a.js'],
+    sourcesContent: [null],
+    names: [],
+    mappings: 'AAAA',
+  };
+  assert.strictEqual(
+    new SourceMapConsumer(
+      indexMapOf([withoutContent, mapWithContent])
+    ).sourceContentFor('a.js'),
+    'A'
+  );
+});
+
+test('sourceContentFor on an indexed source map throws the same error for a source that is not a string', () => {
+  var consumer = new SourceMapConsumer(
+    indexMapOf([
+      {
+        version: 3,
+        sourceRoot: 'src',
+        sources: ['a.js'],
+        names: [],
+        mappings: '',
+      },
+    ])
+  );
+  assert.throws(function () {
+    consumer.sourceContentFor(null);
+  }, /^Error: "null" is not in the SourceMap\.$/);
+});
+
 test('sourceContentFor on an indexed source map still throws for a source that is not in it', () => {
   var withoutContent = {
     version: 3,
