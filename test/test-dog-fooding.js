@@ -471,3 +471,27 @@ test('eating our own dog food', () => {
     true
   );
 });
+
+test('lines and columns from 2^30 up to 2^31 - 1 survive a round trip', () => {
+  var max = Math.pow(2, 31) - 1;
+  var smg = new SourceMapGenerator();
+  smg.addMapping({
+    source: 'a.js',
+    original: { line: max, column: max },
+    generated: { line: 1, column: Math.pow(2, 30) },
+  });
+  smg.addMapping({
+    source: 'a.js',
+    original: { line: 1, column: 0 },
+    generated: { line: 1, column: Math.pow(2, 30) + 5 },
+  });
+
+  var mappings = [];
+  new SourceMapConsumer(smg.toString()).eachMapping(function (m) {
+    mappings.push([m.generatedColumn, m.originalLine, m.originalColumn]);
+  });
+  assert.deepEqual(mappings, [
+    [Math.pow(2, 30), max, max],
+    [Math.pow(2, 30) + 5, 1, 0],
+  ]);
+});

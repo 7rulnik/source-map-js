@@ -257,8 +257,7 @@ test('a `file` that is not a string becomes null', { todo: true }, () => {
 //    https://tc39.es/ecma426/#sec-VLQSignedValue
 //    "If value is 0 and sign is -1, return -2^31."
 //    "If value is ≥ 2^31, throw an error."
-//    So a VLQ holds values from -2^31 to 2^31 - 1. The library loses data
-//    from 2^30 on because toVLQSigned and decode use 32-bit signed shifts.
+//    So a VLQ holds values from -2^31 to 2^31 - 1.
 // ---------------------------------------------------------------------------
 
 // The spec only defines decoding. An encoder that accepts values outside the
@@ -289,38 +288,19 @@ test('VLQ "negative zero" (B) decodes to -2^31', { todo: true }, () => {
   assert.equal(out.value, -Math.pow(2, 31));
 });
 
-test(
-  'VLQ encode/decode round-trips values up to 2^31 - 1',
-  { todo: true },
-  () => {
-    // Today this fails near 2^30 because toVLQSigned uses signed `<<`.
-    var values = [
-      Math.pow(2, 30),
-      Math.pow(2, 30) + 1,
-      Math.pow(2, 31) - 1,
-      -(Math.pow(2, 31) - 1),
-    ];
-    var out = {};
-    values.forEach((v) => {
-      var encoded = base64VLQ.encode(v);
-      base64VLQ.decode(encoded, 0, out);
-      assert.equal(out.value, v, 'roundtrip failed for ' + v);
-    });
-  }
-);
-
-// Lock in the current overflow so a future fix is visible.
-test('current behaviour: VLQ encode overflows at 2^30 (regression lock-in)', () => {
-  // toVLQSigned does `(v << 1)`; at v = 2^30 this wraps to a negative int32.
-  var encoded = base64VLQ.encode(Math.pow(2, 30));
-  var out = {};
-  base64VLQ.decode(encoded, 0, out);
-  assert.notEqual(
-    out.value,
+test('VLQ encode/decode round-trips values up to 2^31 - 1', () => {
+  var values = [
     Math.pow(2, 30),
-    'When this assertion starts failing, the VLQ overflow has been fixed — ' +
-      'remove this regression lock-in.'
-  );
+    Math.pow(2, 30) + 1,
+    Math.pow(2, 31) - 1,
+    -(Math.pow(2, 31) - 1),
+  ];
+  var out = {};
+  values.forEach((v) => {
+    var encoded = base64VLQ.encode(v);
+    base64VLQ.decode(encoded, 0, out);
+    assert.equal(out.value, v, 'roundtrip failed for ' + v);
+  });
 });
 
 // ---------------------------------------------------------------------------

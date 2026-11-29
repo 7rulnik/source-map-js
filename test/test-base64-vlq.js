@@ -33,6 +33,10 @@ test('specific encoded forms', () => {
     [33000, 'wugC'],
     [34000, 'gtiC'],
     [35000, 'wrkC'],
+    // The spec's range ends at 2^31 - 1. From 2^30 on, all 32 bits are used.
+    [Math.pow(2, 30), 'ggggggC'],
+    [Math.pow(2, 31) - 1, '+/////D'],
+    [-(Math.pow(2, 31) - 1), '//////D'],
   ];
   var result = {};
   vectors.forEach(([value, encoded]) => {
