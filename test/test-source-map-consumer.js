@@ -15,6 +15,7 @@ var BasicSourceMapConsumer =
   require('../lib/source-map-consumer').BasicSourceMapConsumer;
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
+var SourceNode = require('../lib/source-node').SourceNode;
 var base64VLQ = require('../lib/base64-vlq');
 
 // Encode a single generated line whose segments have the given generated
@@ -788,28 +789,54 @@ function inOneSection(map) {
   };
 }
 
-// IndexedSourceMapConsumer#eachMapping() drops the name of every mapping
-// that uses the first entry of a section's `names`: it checks
+// IndexedSourceMapConsumer#eachMapping() used to drop the name of every
+// mapping that uses the first entry of a section's `names`: it checked
 // `if (mapping.name)`, and that index is 0. originalPositionFor() asks the
-// section's own consumer, so it has the name.
-test(
-  'eachMapping on an indexed source map keeps names at index 0',
-  { todo: true },
-  () => {
-    var map = {
-      version: 3,
-      sources: ['a.js'],
-      names: ['first', 'second'],
-      mappings: 'AAAAA,CAAAC',
-    };
-    var expected = [
-      [1, 0, 'a.js', 1, 0, 'first'],
-      [1, 1, 'a.js', 1, 0, 'second'],
-    ];
-    assert.deepStrictEqual(mappingsOf(map), expected);
-    assert.deepStrictEqual(mappingsOf(inOneSection(map)), expected);
-  }
-);
+// section's own consumer, so it always had the name.
+test('eachMapping on an indexed source map keeps names at index 0', () => {
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: ['first', 'second'],
+    mappings: 'AAAAA,CAAAC',
+  };
+  var expected = [
+    [1, 0, 'a.js', 1, 0, 'first'],
+    [1, 1, 'a.js', 1, 0, 'second'],
+  ];
+  assert.deepStrictEqual(mappingsOf(map), expected);
+  assert.deepStrictEqual(mappingsOf(inOneSection(map)), expected);
+  assert.deepStrictEqual(mappingsOf(inOneSection(inOneSection(map))), expected);
+
+  var names = [];
+  new SourceMapConsumer(inOneSection(map)).eachMapping(
+    function (m) {
+      names.push(m.name);
+    },
+    null,
+    SourceMapConsumer.ORIGINAL_ORDER
+  );
+  assert.deepStrictEqual(names, ['first', 'second']);
+});
+
+test('SourceNode.fromStringWithSourceMap keeps names at index 0 of an indexed source map', () => {
+  var map = inOneSection({
+    version: 3,
+    sources: ['a.js'],
+    sourcesContent: ['x'],
+    names: ['first'],
+    mappings: 'AAAAA',
+  });
+  var node = SourceNode.fromStringWithSourceMap(
+    'x',
+    new SourceMapConsumer(map)
+  );
+  var names = [];
+  node.walk(function (chunk, original) {
+    names.push(original.name);
+  });
+  assert.deepStrictEqual(names, ['first']);
+});
 
 // IndexedSourceMapConsumer#eachMapping() gives a mapping without a source (a
 // segment with only a generated column) the source ".": ArraySet#at(null)
