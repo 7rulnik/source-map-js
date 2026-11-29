@@ -477,8 +477,8 @@ test('URL parsing keeps "//" inside a source path', { todo: true }, () => {
 //    https://tc39.es/ecma426/#sec-extensions
 //    "Source map consumers shall ignore any additional unrecognized
 //    properties, rather than causing the source map to be rejected."
-//    The library throws on `url` in a section even when a valid `map` is
-//    also present.
+//    A section's `url` (from older drafts of the spec) is one of them when
+//    the section also has a `map`.
 // ---------------------------------------------------------------------------
 
 test('unknown top-level properties are ignored', () => {
@@ -488,31 +488,18 @@ test('unknown top-level properties are ignored', () => {
   );
 });
 
-test(
-  'section with both `map` and an unrecognized `url` should not throw',
-  { todo: true },
-  () => {
-    var indexed = {
-      version: 3,
-      sections: [
-        {
-          offset: { line: 0, column: 0 },
-          url: 'https://example.com/ignored.map',
-          map: {
-            version: 3,
-            sources: ['a.js'],
-            names: [],
-            mappings: '',
-          },
-        },
-      ],
-    };
-    assert.doesNotThrow(() => new SourceMapConsumer(indexed));
-  }
-);
+test('a section with both `map` and `url` uses `map`', () => {
+  var map = indexMap([
+    {
+      offset: { line: 1, column: 0 },
+      url: 'https://example.com/ignored.map',
+      map: basicMap({}),
+    },
+  ]);
+  assert.deepEqual(decode(map), [[2, 0, 'a.js', 1, 0, null]]);
+});
 
-// Already conformant for arbitrary unknown keys (only `url` is rejected) —
-// kept as a regression guard.
+// Already conformant for arbitrary unknown keys — kept as a regression guard.
 test('section with extra unknown properties is accepted', () => {
   var indexed = {
     version: 3,
