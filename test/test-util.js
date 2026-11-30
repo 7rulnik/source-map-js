@@ -471,3 +471,28 @@ test('compareByGeneratedPositionsInflated compares source, original, name', () =
   // Differ on name.
   assert.ok(cmp(mapping({ name: 'b' }), mapping({ name: 'a' })) > 0);
 });
+
+test('normalize() leaves plain paths alone and normalizes the rest', () => {
+  [
+    ['a/b.js', 'a/b.js'],
+    ['/a/b.js', '/a/b.js'],
+    ['a/b/', 'a/b/'],
+    ['/', '/'],
+    ['a', 'a'],
+    ['a/.hidden/b.js', 'a/.hidden/b.js'],
+    ['.hidden', '.hidden'],
+    ['./a.js', 'a.js'],
+    ['a/./b.js', 'a/b.js'],
+    ['a/../b.js', 'b.js'],
+    ['../a.js', '../a.js'],
+    ['a//b.js', 'a/b.js'],
+    ['', '.'],
+    ['.', '.'],
+    ['http://h/a/./b.js', 'http://h/a/b.js'],
+    ['http://h', 'http://h'],
+    ['webpack:///./src/a.js', 'webpack:///src/a.js'],
+    ['C:\\a\\b', 'C:\\a\\b'],
+  ].forEach(function (pair) {
+    assert.strictEqual(libUtil.normalize(pair[0]), pair[1], pair[0]);
+  });
+});
