@@ -3643,3 +3643,56 @@ test('originalPositionFor returns the first of several mappings at the same gene
     });
   });
 });
+
+test('lookups that walk along lines, back and forth, match lookups on fresh consumers', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  [
+    [1, 0],
+    [1, 4],
+    [1, 8],
+    [2, 0],
+    [2, 6],
+    [2, 6],
+    [3, 2],
+  ].forEach(function (generated, i) {
+    generator.addMapping({
+      generated: { line: generated[0], column: generated[1] },
+      original: { line: i + 1, column: 0 },
+      source: 'a.js',
+    });
+  });
+  var map = generator.toJSON();
+  var lub = SourceMapConsumer.LEAST_UPPER_BOUND;
+  var needles = [
+    { line: 1, column: 0 },
+    { line: 1, column: 5 },
+    { line: 1, column: 9 },
+    { line: 1, column: 3 }, // back on the same line
+    { line: 2, column: 0 },
+    { line: 2, column: 6 }, // two mappings here: the first one wins
+    { line: 2, column: 7 },
+    { line: 3, column: 9 },
+    { line: 1, column: 3 }, // back to an earlier line
+    { line: 2, column: 1, bias: lub },
+    { line: 2, column: 6 },
+    { line: '2', column: '7' },
+    { line: 2, column: 7, bias: lub },
+    { line: 1, column: 8 },
+    { line: 1, column: Infinity },
+    { line: 2, column: 6.5 },
+  ];
+  [
+    new SourceMapConsumer(map),
+    SourceMapConsumer.fromSourceMap(
+      SourceMapGenerator.fromSourceMap(new SourceMapConsumer(map))
+    ),
+  ].forEach(function (walked) {
+    needles.forEach(function (needle) {
+      assert.deepStrictEqual(
+        walked.originalPositionFor(needle),
+        new SourceMapConsumer(map).originalPositionFor(needle),
+        JSON.stringify(needle)
+      );
+    });
+  });
+});
