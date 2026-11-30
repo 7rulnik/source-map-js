@@ -1423,3 +1423,20 @@ test('addMapping adds a repeated source to the set applySourceMap made', () => {
   });
   assert.deepStrictEqual(map.toJSON().sources, ['b.js', 'a.js']);
 });
+
+test('addMapping() reads generated as util.getArg() did', () => {
+  var generator = new SourceMapGenerator();
+  assert.throws(() => generator.addMapping({}), {
+    message: '"generated" is a required argument.',
+  });
+  assert.throws(() => generator.addMapping(undefined), TypeError);
+  assert.throws(() => generator.addMapping('x'), TypeError);
+  // An explicit undefined passes the check and fails validation instead.
+  assert.throws(
+    () => generator.addMapping({ generated: undefined }),
+    /^Error: Invalid mapping/
+  );
+  // An inherited generated counts.
+  generator.addMapping(Object.create({ generated: { line: 1, column: 0 } }));
+  assert.strictEqual(generator.toJSON().mappings, 'A');
+});
