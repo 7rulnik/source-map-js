@@ -3606,3 +3606,40 @@ test('lookups follow a sourceRoot reassigned after construction', () => {
   assert.deepStrictEqual(seen, ['http://other/a.js']);
   assert.deepStrictEqual(consumer.sources, ['http://x/a.js']);
 });
+
+test('originalPositionFor returns the first of several mappings at the same generated position', () => {
+  // Line 1: column 0, then three mappings at column 5 whose original lines
+  // are 2, 3 and 4.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,KACA,AACA,AACA',
+  });
+  assert.deepStrictEqual(
+    consumer._generatedMappings.map(function (m) {
+      return [m.generatedColumn, m.originalLine];
+    }),
+    [
+      [0, 1],
+      [5, 2],
+      [5, 3],
+      [5, 4],
+    ]
+  );
+  var GLB = SourceMapConsumer.GREATEST_LOWER_BOUND;
+  var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+  [
+    { line: 1, column: 5, bias: GLB },
+    { line: 1, column: 5, bias: LUB },
+    { line: 1, column: 7, bias: GLB },
+    { line: 1, column: 3, bias: LUB },
+  ].forEach(function (query) {
+    assert.deepStrictEqual(consumer.originalPositionFor(query), {
+      source: 'a.js',
+      line: 2,
+      column: 0,
+      name: null,
+    });
+  });
+});
