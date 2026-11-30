@@ -3803,3 +3803,27 @@ test('generatedPositionFor follows a sourceRoot reassigned after a lookup', () =
   // Now relative to the new root, the same URL is a.js.
   assert.strictEqual(consumer.generatedPositionFor(query).column, 0);
 });
+
+test('generatedPositionFor returns the first of several mappings at the same original position', () => {
+  // a.js line 1 column 0 at generated columns 2, 4 and 6 of line 1, and at
+  // column 1 of line 2.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'EAAA,EAAA,EAAA;CAAA',
+  });
+  var GLB = SourceMapConsumer.GREATEST_LOWER_BOUND;
+  var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+  var first = consumer._originalMappings[0];
+  [
+    { source: 'a.js', line: 1, column: 0, bias: GLB },
+    { source: 'a.js', line: 1, column: 0, bias: LUB },
+    { source: 'a.js', line: 1, column: 5, bias: GLB },
+  ].forEach(function (query) {
+    var position = consumer.generatedPositionFor(query);
+    assert.strictEqual(position.line, first.generatedLine);
+    assert.strictEqual(position.column, first.generatedColumn);
+  });
+  assert.deepStrictEqual([first.generatedLine, first.generatedColumn], [2, 1]);
+});
