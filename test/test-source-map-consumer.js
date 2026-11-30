@@ -3447,3 +3447,63 @@ test('a negative source index throws on the first lookup', () => {
       error instanceof TypeError && /reading 'push'/.test(error.message)
   );
 });
+
+test('a lookup throws the errors of an invalid mappings string', () => {
+  function lookup(mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: ['n'],
+      mappings: mappings,
+    });
+    return function () {
+      consumer.originalPositionFor({ line: 1, column: 0 });
+    };
+  }
+  // A separator in the middle of a value ('g' has the continuation bit).
+  assert.throws(lookup('AAAg,A'), {
+    message: 'Invalid base64 digit: ,',
+  });
+  assert.throws(lookup('AAAg;A'), {
+    message: 'Invalid base64 digit: ;',
+  });
+  assert.throws(lookup('AAAA,A!'), { message: 'Invalid base64 digit: !' });
+  // A value cut off by the end of the string.
+  assert.throws(lookup('AAAg'), {
+    message: 'Expected more digits in base 64 VLQ value.',
+  });
+  assert.throws(lookup('AA'), {
+    message: 'Found a source, but no line and column',
+  });
+  assert.throws(lookup('AAA'), {
+    message: 'Found a source and line, but no column',
+  });
+  // The segment has to decode without error before its length is checked.
+  assert.throws(lookup('A!'), { message: 'Invalid base64 digit: !' });
+  assert.throws(lookup('Ag'), {
+    message: 'Expected more digits in base 64 VLQ value.',
+  });
+});
+
+test('a segment with more than five values ignores the extra ones', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: ['n0', 'n1'],
+    // The first segment has a sixth value, 1. The second segment's name
+    // delta is 1, so its name is n1 only if the sixth value was ignored.
+    mappings: 'AAAAAC,CAAAC',
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 0 }), {
+    source: 'a.js',
+    line: 1,
+    column: 0,
+    name: 'n0',
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 1 }), {
+    source: 'a.js',
+    line: 1,
+    column: 0,
+    name: 'n1',
+  });
+});
