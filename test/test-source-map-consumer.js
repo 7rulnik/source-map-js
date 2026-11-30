@@ -3786,3 +3786,20 @@ test('lookups that walk along lines, back and forth, match lookups on fresh cons
     });
   });
 });
+
+test('generatedPositionFor follows a sourceRoot reassigned after a lookup', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js', 'sub/a.js'],
+    sourceRoot: 'http://x/',
+    names: [],
+    // a.js line 1 → generated column 0; sub/a.js line 1 → column 1.
+    mappings: 'AAAA,CCAA',
+  });
+  var query = { source: 'http://x/sub/a.js', line: 1, column: 0 };
+  assert.strictEqual(consumer.generatedPositionFor(query).column, 1);
+  assert.strictEqual(consumer.generatedPositionFor(query).column, 1);
+  consumer.sourceRoot = 'http://x/sub';
+  // Now relative to the new root, the same URL is a.js.
+  assert.strictEqual(consumer.generatedPositionFor(query).column, 0);
+});
