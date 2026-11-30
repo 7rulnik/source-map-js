@@ -3507,3 +3507,35 @@ test('a segment with more than five values ignores the extra ones', () => {
     name: 'n1',
   });
 });
+
+test('a source index past the sources fails only where it is used', () => {
+  // The second mapping's source index is 100000, with one source. (Parsing
+  // pads up to such an index as it always did, so an index too big for an
+  // array still throws RangeError on the first lookup; that needs gigabytes,
+  // so it isn't tested here.)
+  var mappings = 'AAAA,C' + base64VLQ.encode(100000) + 'AA';
+  function consumer() {
+    return new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: mappings,
+    });
+  }
+  assert.deepStrictEqual(
+    consumer().originalPositionFor({ line: 1, column: 0 }),
+    {
+      source: 'a.js',
+      line: 1,
+      column: 0,
+      name: null,
+    }
+  );
+  assert.throws(() => consumer().originalPositionFor({ line: 1, column: 1 }), {
+    message: 'No element indexed by 100000',
+  });
+  assert.deepStrictEqual(
+    consumer().generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
+    { line: 1, column: 0, lastColumn: null }
+  );
+});
