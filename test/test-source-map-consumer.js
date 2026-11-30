@@ -3827,3 +3827,89 @@ test('generatedPositionFor returns the first of several mappings at the same ori
   });
   assert.deepStrictEqual([first.generatedLine, first.generatedColumn], [2, 1]);
 });
+
+test('generatedPositionFor() answers the same with the per-line index', () => {
+  // Each mapping on its own generated line. a.js: 1:0, 1:4 (twice), 3:2,
+  // then 4:0 to 9:0. b.js: 2:0 and 5:1.
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  var generatedLine = 1;
+  function add(source, line, column) {
+    generator.addMapping({
+      generated: { line: generatedLine++, column: 0 },
+      original: { line: line, column: column },
+      source: source,
+    });
+  }
+  add('a.js', 1, 0); // generated line 1
+  add('a.js', 1, 4); // 2
+  add('a.js', 3, 2); // 3
+  for (var line = 4; line <= 9; line++) add('a.js', line, 0); // 4 to 9
+  add('b.js', 2, 0); // 10
+  add('b.js', 5, 1); // 11
+  add('a.js', 1, 4); // 12: a second generated position for a.js 1:4
+  var consumer = new SourceMapConsumer(generator.toJSON());
+  // The index is built on the 16th reverse lookup.
+  for (var warm = 0; warm < 16; warm++) {
+    consumer.generatedPositionFor({ source: 'a.js', line: 1, column: 0 });
+  }
+  var lub = SourceMapConsumer.LEAST_UPPER_BOUND;
+  var nothing = { line: null, column: null, lastColumn: null };
+  function at(line) {
+    return { line: line, column: 0, lastColumn: null };
+  }
+  [
+    [{ source: 'a.js', line: 1, column: 4 }, at(2)],
+    [{ source: 'a.js', line: 1, column: 9 }, at(2)],
+    // A line without mappings: the mapping before it, or with LUB after it.
+    [{ source: 'a.js', line: 2, column: 0 }, at(2)],
+    [{ source: 'a.js', line: 2, column: 0, bias: lub }, at(3)],
+    // Before the line's only mapping.
+    [{ source: 'a.js', line: 3, column: 1 }, at(2)],
+    [{ source: 'a.js', line: 3, column: 1, bias: lub }, at(3)],
+    [{ source: 'a.js', line: 9, column: 5 }, at(9)],
+    // Past the source's last line.
+    [{ source: 'a.js', line: 10, column: 0 }, at(9)],
+    [{ source: 'a.js', line: 10, column: 0, bias: lub }, nothing],
+    // Before the source's first line: the mapping before is another source's.
+    [{ source: 'b.js', line: 1, column: 0 }, nothing],
+    [{ source: 'b.js', line: 1, column: 0, bias: lub }, at(10)],
+    [{ source: 'b.js', line: 4, column: 7 }, at(10)],
+    [{ source: 'b.js', line: 4, column: 7, bias: lub }, at(11)],
+    [{ source: 'a.js', line: 2.5, column: 0 }, at(2)],
+    [{ source: 'a.js', line: '3', column: 2 }, at(3)],
+  ].forEach(function (pair) {
+    assert.deepStrictEqual(
+      consumer.generatedPositionFor(pair[0]),
+      pair[1],
+      JSON.stringify(pair[0])
+    );
+  });
+  assert.ok(Array.isArray(consumer._originalLineStarts));
+
+  // Before the 16th reverse lookup there is no index yet.
+  var fresh = new SourceMapConsumer(generator.toJSON());
+  fresh.generatedPositionFor({ source: 'a.js', line: 1, column: 0 });
+  assert.strictEqual(fresh._originalLineStarts, null);
+});
+
+test('the per-line index for generatedPositionFor() is skipped for a far original line', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 5000, column: 0 },
+    source: 'a.js',
+  });
+  var consumer = new SourceMapConsumer(generator.toJSON());
+  for (var warm = 0; warm < 16; warm++) {
+    consumer.generatedPositionFor({ source: 'a.js', line: 1, column: 0 });
+  }
+  assert.deepStrictEqual(
+    consumer.generatedPositionFor({ source: 'a.js', line: 5000, column: 0 }),
+    { line: 1, column: 0, lastColumn: null }
+  );
+  assert.deepStrictEqual(
+    consumer.generatedPositionFor({ source: 'a.js', line: 7, column: 0 }),
+    { line: null, column: null, lastColumn: null }
+  );
+  assert.strictEqual(consumer._originalLineStarts, false);
+});
