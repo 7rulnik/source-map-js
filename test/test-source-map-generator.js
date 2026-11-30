@@ -1384,3 +1384,16 @@ test('private fields other packages write to keep working', () => {
     sourcesContent: ['content'],
   });
 });
+
+test('serializing mappings that cross a buffer boundary with a line gap', () => {
+  var map = new SourceMapGenerator();
+  for (var column = 0; column < 16300; column++) {
+    map.addMapping({ generated: { line: 1, column: column } });
+  }
+  map.addMapping({ generated: { line: 60, column: 16 } });
+  map.addMapping({ generated: { line: 200, column: 0 } });
+  assert.strictEqual(
+    map.toJSON().mappings,
+    'A' + ',C'.repeat(16299) + ';'.repeat(59) + 'gB' + ';'.repeat(140) + 'A'
+  );
+});
