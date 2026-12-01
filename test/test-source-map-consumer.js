@@ -4138,3 +4138,75 @@ test('the per-line index is skipped when the last line is far past the mappings 
   oneLine.originalPositionFor({ line: 1, column: 0 });
   assert.strictEqual(oneLine._lineStarts, false);
 });
+
+test('a consumer frozen, sealed or made non-extensible after a lookup answers as before', () => {
+  // A many-line map with two sources under a sourceRoot, so that the lookup
+  // indexes and the source cache all get used.
+  var mappings = 'AAAA';
+  for (var i = 1; i < 300; i++) mappings += i % 2 ? ';ACAA' : ';ADCA';
+  var map = {
+    version: 3,
+    sourceRoot: 'http://x/src/',
+    sources: ['one.js', 'two.js'],
+    sourcesContent: ['ONE', null],
+    names: [],
+    mappings: mappings,
+  };
+  function answers(consumer) {
+    var out = [consumer.sourceContentFor('http://x/src/one.js', true)];
+    for (var line = 1; line <= 299; line += 37) {
+      out.push(consumer.originalPositionFor({ line: line, column: 0 }));
+    }
+    for (var n = 0; n < 20; n++) {
+      out.push(
+        consumer.generatedPositionFor({
+          source: 'http://x/src/one.js',
+          line: 1 + n * 7,
+          column: 0,
+        })
+      );
+    }
+    out.push(
+      consumer.allGeneratedPositionsFor({
+        source: 'http://x/src/two.js',
+        line: 2,
+      })
+    );
+    var original = [];
+    consumer.eachMapping(
+      function (m) {
+        original.push([m.source, m.originalLine, m.generatedLine]);
+      },
+      null,
+      SourceMapConsumer.ORIGINAL_ORDER
+    );
+    out.push(original.slice(0, 20), consumer._originalMappings.length);
+    return out;
+  }
+  var warmUps = {
+    forward: function (c) {
+      c.originalPositionFor({ line: 1, column: 0 });
+    },
+    reverse: function (c) {
+      for (var n = 0; n < 20; n++) {
+        c.generatedPositionFor({ source: 'one.js', line: 1, column: 0 });
+      }
+    },
+  };
+  [Object.freeze, Object.seal, Object.preventExtensions].forEach(
+    function (lock) {
+      Object.keys(warmUps).forEach(function (warmUp) {
+        var plain = new SourceMapConsumer(map);
+        warmUps[warmUp](plain);
+        var locked = new SourceMapConsumer(map);
+        warmUps[warmUp](locked);
+        lock(locked);
+        assert.deepStrictEqual(
+          answers(locked),
+          answers(plain),
+          lock.name + ' after a ' + warmUp + ' lookup'
+        );
+      });
+    }
+  );
+});
