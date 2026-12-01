@@ -3912,6 +3912,30 @@ test('the per-line index for generatedPositionFor() is skipped for a far origina
     { line: null, column: null, lastColumn: null }
   );
   assert.strictEqual(consumer._originalLineStarts, false);
+
+  // Most mappings on one original line: the index would narrow nothing.
+  var oneLine = new SourceMapGenerator({ file: 'out.js' });
+  for (var column = 0; column < 10; column++) {
+    oneLine.addMapping({
+      generated: { line: 1, column: column },
+      original: { line: 1, column: column },
+      source: 'a.js',
+    });
+  }
+  oneLine.addMapping({
+    generated: { line: 2, column: 0 },
+    original: { line: 2, column: 0 },
+    source: 'a.js',
+  });
+  var concentrated = new SourceMapConsumer(oneLine.toJSON());
+  for (warm = 0; warm < 16; warm++) {
+    concentrated.generatedPositionFor({ source: 'a.js', line: 1, column: 0 });
+  }
+  assert.deepStrictEqual(
+    concentrated.generatedPositionFor({ source: 'a.js', line: 1, column: 7 }),
+    { line: 1, column: 7, lastColumn: null }
+  );
+  assert.strictEqual(concentrated._originalLineStarts, false);
 });
 
 test('allGeneratedPositionsFor() answers the same with the per-line index', () => {
