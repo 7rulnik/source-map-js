@@ -3913,3 +3913,76 @@ test('the per-line index for generatedPositionFor() is skipped for a far origina
   );
   assert.strictEqual(consumer._originalLineStarts, false);
 });
+
+test('allGeneratedPositionsFor() answers the same with the per-line index', () => {
+  // The map from the generatedPositionFor() index test: a.js 1:0, 1:4
+  // (twice), 3:2, 4:0 to 9:0; b.js 2:0 and 5:1; one generated line each.
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  var generatedLine = 1;
+  function add(source, line, column) {
+    generator.addMapping({
+      generated: { line: generatedLine++, column: 0 },
+      original: { line: line, column: column },
+      source: source,
+    });
+  }
+  add('a.js', 1, 0);
+  add('a.js', 1, 4);
+  add('a.js', 3, 2);
+  for (var line = 4; line <= 9; line++) add('a.js', line, 0);
+  add('b.js', 2, 0);
+  add('b.js', 5, 1);
+  add('a.js', 1, 4);
+  var consumer = new SourceMapConsumer(generator.toJSON());
+  // The index is built on the 16th reverse lookup.
+  for (var warm = 0; warm < 16; warm++) {
+    consumer.allGeneratedPositionsFor({ source: 'a.js', line: 1 });
+  }
+  function lines(positions) {
+    return positions.map(function (p) {
+      return p.line;
+    });
+  }
+  [
+    [{ source: 'a.js', line: 1 }, [1, 2, 12]],
+    [{ source: 'a.js', line: 1, column: 4 }, [2, 12]],
+    // No mapping on line 2: without a column, the next line's mappings.
+    [{ source: 'a.js', line: 2 }, [3]],
+    [{ source: 'a.js', line: 2, column: 0 }, []],
+    // With a column: the closest mapping at or after it on the same line.
+    [{ source: 'a.js', line: 3, column: 1 }, [3]],
+    [{ source: 'a.js', line: 9 }, [9]],
+    // Past a.js's last line, the next mapping is b.js's.
+    [{ source: 'a.js', line: 10 }, []],
+    [{ source: 'b.js', line: 1 }, [10]],
+    [{ source: 'b.js', line: 3, column: 9 }, []],
+    [{ source: 'a.js', line: 2.5 }, [3]],
+    [{ source: 'a.js', line: '3' }, [3]],
+  ].forEach(function (pair) {
+    assert.deepStrictEqual(
+      lines(consumer.allGeneratedPositionsFor(pair[0])),
+      pair[1],
+      JSON.stringify(pair[0])
+    );
+  });
+  assert.ok(Array.isArray(consumer._originalLineStarts));
+  assert.throws(
+    () => consumer.allGeneratedPositionsFor({ source: 'a.js', line: 0 }),
+    {
+      name: 'TypeError',
+      message: 'Line must be greater than or equal to 1, got 0',
+    }
+  );
+  assert.throws(
+    () =>
+      consumer.allGeneratedPositionsFor({
+        source: 'a.js',
+        line: 1,
+        column: -1,
+      }),
+    {
+      name: 'TypeError',
+      message: 'Column must be greater than or equal to 0, got -1',
+    }
+  );
+});
