@@ -3615,6 +3615,28 @@ test('_findMapping() keeps working for code outside the library', () => {
   });
 });
 
+test('allGeneratedPositionsFor returns every mapping at the same original position', () => {
+  // Four generated columns map to a.js 1:0, so the search lands on one of
+  // them and has to step back to the first.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,CAAA,CAAA,CAAA;AACA',
+  });
+  var all = [0, 1, 2, 3].map(function (column) {
+    return { line: 1, column: column, lastColumn: null };
+  });
+  assert.deepStrictEqual(
+    consumer.allGeneratedPositionsFor({ source: 'a.js', line: 1, column: 0 }),
+    all
+  );
+  assert.deepStrictEqual(
+    consumer.allGeneratedPositionsFor({ source: 'a.js', line: 1 }),
+    all
+  );
+});
+
 test('a source index past the sources fails only where it is used', () => {
   // The second mapping's source index is 100000, with one source. (Parsing
   // pads up to such an index as it always did, so an index too big for an
