@@ -177,3 +177,19 @@ test('.fromArray() with duplicates answers every query like add() would', () => 
   assert.strictEqual(set.constructor, ArraySet);
   assert.throws(() => ArraySet.fromArray(null, true), TypeError);
 });
+
+test('.fromArray() with duplicates works on a frozen or sealed set', () => {
+  [Object.freeze, Object.seal, Object.preventExtensions].forEach((lock) => {
+    var set = lock(ArraySet.fromArray(['a', 'b', 'a'], true));
+    assert.strictEqual(set.has('a'), true, lock.name);
+    assert.strictEqual(set.has('c'), false, lock.name);
+    assert.strictEqual(set.indexOf('b'), 1, lock.name);
+    assert.throws(() => set.indexOf('c'), {
+      message: '"c" is not in the set.',
+    });
+    assert.strictEqual(set.size(), 2, lock.name);
+    set.add('c');
+    assert.strictEqual(set.indexOf('c'), 3, lock.name);
+    assert.deepStrictEqual(set.toArray(), ['a', 'b', 'a', 'c'], lock.name);
+  });
+});
