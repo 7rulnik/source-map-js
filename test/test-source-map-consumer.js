@@ -3508,6 +3508,23 @@ test('a segment with more than five values ignores the extra ones', () => {
   });
 });
 
+test('a mappings value that is not a string throws the TypeError it always did', () => {
+  [['AAAA'], Buffer.from('AAAA')].forEach(function (mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: mappings,
+    });
+    assert.throws(
+      function () {
+        consumer.originalPositionFor({ line: 1, column: 0 });
+      },
+      { name: 'TypeError', message: 'aStr.charAt is not a function' }
+    );
+  });
+});
+
 test('a source index past the sources fails only where it is used', () => {
   // The second mapping's source index is 100000, with one source. (Parsing
   // pads up to such an index as it always did, so an index too big for an
