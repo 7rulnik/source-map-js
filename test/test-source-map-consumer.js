@@ -4032,3 +4032,109 @@ test('allGeneratedPositionsFor() answers the same with the per-line index', () =
     }
   );
 });
+test('lookups on lines without mappings and past the last line return nulls', () => {
+  var lub = SourceMapConsumer.LEAST_UPPER_BOUND;
+  var nothing = { source: null, line: null, column: null, name: null };
+  function at(line, column) {
+    return { source: 'a.js', line: line, column: column, name: null };
+  }
+  function consumerFor(mappings) {
+    var generator = new SourceMapGenerator({ file: 'out.js' });
+    mappings.forEach(function (m) {
+      generator.addMapping({
+        generated: { line: m[0], column: m[1] },
+        original: { line: m[2], column: m[3] },
+        source: 'a.js',
+      });
+    });
+    return new SourceMapConsumer(generator.toJSON());
+  }
+  function check(consumer, pairs) {
+    pairs.forEach(function (pair) {
+      assert.deepStrictEqual(
+        consumer.originalPositionFor(pair[0]),
+        pair[1],
+        JSON.stringify(pair[0])
+      );
+    });
+    // Spread over enough lines that the per-line index is used.
+    assert.ok(consumer._lineStarts instanceof Int32Array);
+  }
+
+  // Line 1: columns 0 and 5. Lines 2 and 3: nothing. Line 4: column 2.
+  // Lines 5 to 10: column 0.
+  var mappings = [
+    [1, 0, 1, 0],
+    [1, 5, 1, 1],
+    [4, 2, 2, 1],
+  ];
+  for (var line = 5; line <= 10; line++) mappings.push([line, 0, line - 2, 0]);
+  check(consumerFor(mappings), [
+    [{ line: 1, column: 0 }, at(1, 0)],
+    [{ line: 1, column: 7 }, at(1, 1)],
+    [{ line: 2, column: 0 }, nothing],
+    [{ line: 2, column: 0, bias: lub }, nothing],
+    [{ line: 3, column: 9 }, nothing],
+    [{ line: 4, column: 0 }, nothing],
+    [{ line: 4, column: 0, bias: lub }, at(2, 1)],
+    [{ line: 4, column: 9 }, at(2, 1)],
+    [{ line: 4, column: 9, bias: lub }, nothing],
+    [{ line: 7, column: 4 }, at(5, 0)],
+    [{ line: 11, column: 0 }, nothing],
+    [{ line: 4.5, column: 3 }, nothing],
+    // The search compares '4' as the number 4, but the found mapping's line
+    // isn't === '4', so a string line finds nothing.
+    [{ line: '4', column: 3 }, nothing],
+  ]);
+
+  // Empty lines before the first mapping, which is on line 3.
+  var late = [];
+  for (line = 3; line <= 10; line++) late.push([line, 0, line - 2, 0]);
+  check(consumerFor(late), [
+    [{ line: 1, column: 0 }, nothing],
+    [{ line: 2, column: 0, bias: lub }, nothing],
+    [{ line: 3, column: 4 }, at(1, 0)],
+  ]);
+});
+
+test('the per-line index is skipped when the last line is far past the mappings or most mappings share a line', () => {
+  var far = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: ';'.repeat(2000) + 'AAAA',
+  });
+  assert.deepStrictEqual(far.originalPositionFor({ line: 2001, column: 0 }), {
+    source: 'a.js',
+    line: 1,
+    column: 0,
+    name: null,
+  });
+  assert.deepStrictEqual(far.originalPositionFor({ line: 5, column: 0 }), {
+    source: null,
+    line: null,
+    column: null,
+    name: null,
+  });
+  assert.strictEqual(far._lineStarts, false);
+
+  // One mapping on each of eight lines: the index narrows a search to one.
+  var spread = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA;AACA;AACA;AACA;AACA;AACA;AACA;AACA',
+  });
+  assert.deepStrictEqual(spread.originalPositionFor({ line: 5, column: 3 }), {
+    source: 'a.js',
+    line: 5,
+    column: 0,
+    name: null,
+  });
+  assert.ok(spread._lineStarts instanceof Int32Array);
+
+  // Every mapping on one line: the index would narrow nothing.
+  var oneLine = new SourceMapConsumer(util.testMap);
+  oneLine.originalPositionFor({ line: 1, column: 0 });
+  assert.strictEqual(oneLine._lineStarts, false);
+});
