@@ -3525,6 +3525,96 @@ test('a mappings value that is not a string throws the TypeError it always did',
   });
 });
 
+test('lookups throw the same errors for missing or out-of-range arguments', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA;AACA',
+  });
+  function required(name) {
+    return { name: 'Error', message: '"' + name + '" is a required argument.' };
+  }
+  assert.throws(
+    () => consumer.originalPositionFor({ column: 0 }),
+    required('line')
+  );
+  assert.throws(
+    () => consumer.originalPositionFor({ line: 1 }),
+    required('column')
+  );
+  assert.throws(
+    () => consumer.generatedPositionFor({ line: 1, column: 0 }),
+    required('source')
+  );
+  assert.throws(
+    () => consumer.generatedPositionFor({ source: 'a.js', column: 0 }),
+    required('line')
+  );
+  assert.throws(
+    () => consumer.generatedPositionFor({ source: 'a.js', line: 1 }),
+    required('column')
+  );
+  // An unknown source returns before line and column are read.
+  assert.deepStrictEqual(consumer.generatedPositionFor({ source: 'b.js' }), {
+    line: null,
+    column: null,
+    lastColumn: null,
+  });
+  assert.throws(
+    () => consumer.generatedPositionFor({ source: 'a.js', line: 0, column: 0 }),
+    {
+      name: 'TypeError',
+      message: 'Line must be greater than or equal to 1, got 0',
+    }
+  );
+  assert.throws(
+    () =>
+      consumer.generatedPositionFor({ source: 'a.js', line: 1, column: -1 }),
+    {
+      name: 'TypeError',
+      message: 'Column must be greater than or equal to 0, got -1',
+    }
+  );
+  assert.throws(
+    () => consumer.allGeneratedPositionsFor({ source: 'a.js' }),
+    required('line')
+  );
+  assert.throws(
+    () => consumer.allGeneratedPositionsFor({ line: 1 }),
+    required('source')
+  );
+});
+
+test('_findMapping() keeps working for code outside the library', () => {
+  var libUtil = require('../lib/util');
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA;AACA',
+  });
+  function find(line, column) {
+    return consumer._findMapping(
+      { generatedLine: line, generatedColumn: column },
+      consumer._generatedMappings,
+      'generatedLine',
+      'generatedColumn',
+      libUtil.compareByGeneratedPositionsDeflated,
+      SourceMapConsumer.GREATEST_LOWER_BOUND
+    );
+  }
+  assert.strictEqual(find(2, 5), 1);
+  assert.throws(() => find(0, 0), {
+    name: 'TypeError',
+    message: 'Line must be greater than or equal to 1, got 0',
+  });
+  assert.throws(() => find(1, -1), {
+    name: 'TypeError',
+    message: 'Column must be greater than or equal to 0, got -1',
+  });
+});
+
 test('a source index past the sources fails only where it is used', () => {
   // The second mapping's source index is 100000, with one source. (Parsing
   // pads up to such an index as it always did, so an index too big for an
