@@ -3525,6 +3525,96 @@ test('a mappings value that is not a string throws the TypeError it always did',
   });
 });
 
+test('lookups throw the same errors for missing or out-of-range arguments', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA;AACA',
+  });
+  function required(name) {
+    return { name: 'Error', message: '"' + name + '" is a required argument.' };
+  }
+  assert.throws(
+    () => consumer.originalPositionFor({ column: 0 }),
+    required('line')
+  );
+  assert.throws(
+    () => consumer.originalPositionFor({ line: 1 }),
+    required('column')
+  );
+  assert.throws(
+    () => consumer.generatedPositionFor({ line: 1, column: 0 }),
+    required('source')
+  );
+  assert.throws(
+    () => consumer.generatedPositionFor({ source: 'a.js', column: 0 }),
+    required('line')
+  );
+  assert.throws(
+    () => consumer.generatedPositionFor({ source: 'a.js', line: 1 }),
+    required('column')
+  );
+  // An unknown source returns before line and column are read.
+  assert.deepStrictEqual(consumer.generatedPositionFor({ source: 'b.js' }), {
+    line: null,
+    column: null,
+    lastColumn: null,
+  });
+  assert.throws(
+    () => consumer.generatedPositionFor({ source: 'a.js', line: 0, column: 0 }),
+    {
+      name: 'TypeError',
+      message: 'Line must be greater than or equal to 1, got 0',
+    }
+  );
+  assert.throws(
+    () =>
+      consumer.generatedPositionFor({ source: 'a.js', line: 1, column: -1 }),
+    {
+      name: 'TypeError',
+      message: 'Column must be greater than or equal to 0, got -1',
+    }
+  );
+  assert.throws(
+    () => consumer.allGeneratedPositionsFor({ source: 'a.js' }),
+    required('line')
+  );
+  assert.throws(
+    () => consumer.allGeneratedPositionsFor({ line: 1 }),
+    required('source')
+  );
+});
+
+test('_findMapping() keeps working for code outside the library', () => {
+  var libUtil = require('../lib/util');
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA;AACA',
+  });
+  function find(line, column) {
+    return consumer._findMapping(
+      { generatedLine: line, generatedColumn: column },
+      consumer._generatedMappings,
+      'generatedLine',
+      'generatedColumn',
+      libUtil.compareByGeneratedPositionsDeflated,
+      SourceMapConsumer.GREATEST_LOWER_BOUND
+    );
+  }
+  assert.strictEqual(find(2, 5), 1);
+  assert.throws(() => find(0, 0), {
+    name: 'TypeError',
+    message: 'Line must be greater than or equal to 1, got 0',
+  });
+  assert.throws(() => find(1, -1), {
+    name: 'TypeError',
+    message: 'Column must be greater than or equal to 0, got -1',
+  });
+});
+
 test('a source index past the sources fails only where it is used', () => {
   // The second mapping's source index is 100000, with one source. (Parsing
   // pads up to such an index as it always did, so an index too big for an
@@ -3555,4 +3645,144 @@ test('a source index past the sources fails only where it is used', () => {
     consumer().generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
     { line: 1, column: 0, lastColumn: null }
   );
+});
+
+test('lookups return the source URLs that sources lists', () => {
+  var consumer = new SourceMapConsumer(
+    {
+      version: 3,
+      sources: ['a.js', '../b.js', '/c.js'],
+      sourceRoot: 'src',
+      names: [],
+      mappings: 'AAAA,CCAA,CCAA',
+    },
+    'http://example.com/maps/app.js.map'
+  );
+  var sources = consumer.sources;
+  for (var column = 0; column < 3; column++) {
+    assert.strictEqual(
+      consumer.originalPositionFor({ line: 1, column: column }).source,
+      sources[column]
+    );
+  }
+  var seen = [];
+  consumer.eachMapping(function (m) {
+    seen.push(m.source);
+  });
+  assert.deepStrictEqual(seen, sources);
+});
+
+test('lookups follow a sourceRoot reassigned after construction', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    sourceRoot: 'http://x/',
+    names: [],
+    mappings: 'AAAA',
+  });
+  assert.strictEqual(
+    consumer.originalPositionFor({ line: 1, column: 0 }).source,
+    'http://x/a.js'
+  );
+  consumer.sourceRoot = 'http://other/';
+  assert.strictEqual(
+    consumer.originalPositionFor({ line: 1, column: 0 }).source,
+    'http://other/a.js'
+  );
+  var seen = [];
+  consumer.eachMapping(function (m) {
+    seen.push(m.source);
+  });
+  assert.deepStrictEqual(seen, ['http://other/a.js']);
+  assert.deepStrictEqual(consumer.sources, ['http://x/a.js']);
+});
+
+test('originalPositionFor returns the first of several mappings at the same generated position', () => {
+  // Line 1: column 0, then three mappings at column 5 whose original lines
+  // are 2, 3 and 4.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,KACA,AACA,AACA',
+  });
+  assert.deepStrictEqual(
+    consumer._generatedMappings.map(function (m) {
+      return [m.generatedColumn, m.originalLine];
+    }),
+    [
+      [0, 1],
+      [5, 2],
+      [5, 3],
+      [5, 4],
+    ]
+  );
+  var GLB = SourceMapConsumer.GREATEST_LOWER_BOUND;
+  var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+  [
+    { line: 1, column: 5, bias: GLB },
+    { line: 1, column: 5, bias: LUB },
+    { line: 1, column: 7, bias: GLB },
+    { line: 1, column: 3, bias: LUB },
+  ].forEach(function (query) {
+    assert.deepStrictEqual(consumer.originalPositionFor(query), {
+      source: 'a.js',
+      line: 2,
+      column: 0,
+      name: null,
+    });
+  });
+});
+
+test('lookups that walk along lines, back and forth, match lookups on fresh consumers', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  [
+    [1, 0],
+    [1, 4],
+    [1, 8],
+    [2, 0],
+    [2, 6],
+    [2, 6],
+    [3, 2],
+  ].forEach(function (generated, i) {
+    generator.addMapping({
+      generated: { line: generated[0], column: generated[1] },
+      original: { line: i + 1, column: 0 },
+      source: 'a.js',
+    });
+  });
+  var map = generator.toJSON();
+  var lub = SourceMapConsumer.LEAST_UPPER_BOUND;
+  var needles = [
+    { line: 1, column: 0 },
+    { line: 1, column: 5 },
+    { line: 1, column: 9 },
+    { line: 1, column: 3 }, // back on the same line
+    { line: 2, column: 0 },
+    { line: 2, column: 6 }, // two mappings here: the first one wins
+    { line: 2, column: 7 },
+    { line: 3, column: 9 },
+    { line: 1, column: 3 }, // back to an earlier line
+    { line: 2, column: 1, bias: lub },
+    { line: 2, column: 6 },
+    { line: '2', column: '7' },
+    { line: 2, column: 7, bias: lub },
+    { line: 1, column: 8 },
+    { line: 1, column: Infinity },
+    { line: 2, column: 6.5 },
+  ];
+  [
+    new SourceMapConsumer(map),
+    SourceMapConsumer.fromSourceMap(
+      SourceMapGenerator.fromSourceMap(new SourceMapConsumer(map))
+    ),
+  ].forEach(function (walked) {
+    needles.forEach(function (needle) {
+      assert.deepStrictEqual(
+        walked.originalPositionFor(needle),
+        new SourceMapConsumer(map).originalPositionFor(needle),
+        JSON.stringify(needle)
+      );
+    });
+  });
 });
