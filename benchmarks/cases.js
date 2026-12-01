@@ -56,6 +56,23 @@ function parsedConsumer(lib, fixture) {
   return smc;
 }
 
+// Every mapping of a freshly parsed consumer, in both orders.
+function parsedMappingsChecksum(lib, map) {
+  const smc = new lib.SourceMapConsumer(map);
+  let h = 0;
+  smc.eachMapping((m) => {
+    h = mixMapping(h, m, true);
+  });
+  smc.eachMapping(
+    (m) => {
+      h = mixMapping(h, m, true);
+    },
+    null,
+    lib.SourceMapConsumer.ORIGINAL_ORDER
+  );
+  return h;
+}
+
 function buildGenerator(lib, fixture, args) {
   const generator = new lib.SourceMapGenerator({
     file: fixture.map.file,
@@ -83,20 +100,55 @@ const CASES = [
           const smc = new SourceMapConsumer(map);
           return mixResult(0, smc.originalPositionFor(first));
         },
-        checksum() {
+        checksum: () => parsedMappingsChecksum(lib, map),
+      };
+    },
+  },
+  {
+    name: 'parse-both',
+    description:
+      'parse, then the first generatedPositionFor(), which needs the original-order index',
+    setup(lib, fixture) {
+      const { SourceMapConsumer } = lib;
+      const { map } = fixture;
+      const first = { line: 1, column: 0 };
+      const firstOriginal = pickSegments(
+        fixture.lines,
+        1,
+        undefined,
+        hasSource
+      ).map(([, s]) => ({
+        source: map.sources[s[1]],
+        line: s[2] + 1,
+        column: s[3],
+      }))[0];
+      return {
+        run() {
           const smc = new SourceMapConsumer(map);
-          let h = 0;
-          smc.eachMapping((m) => {
-            h = mixMapping(h, m, true);
-          });
-          smc.eachMapping(
-            (m) => {
-              h = mixMapping(h, m, true);
-            },
-            null,
-            SourceMapConsumer.ORIGINAL_ORDER
+          const h = mixResult(0, smc.originalPositionFor(first));
+          return mixResult(h, smc.generatedPositionFor(firstOriginal));
+        },
+        checksum: () => parsedMappingsChecksum(lib, map),
+      };
+    },
+  },
+  {
+    name: 'construct',
+    description:
+      'new SourceMapConsumer(object) alone, which leaves the mappings unparsed',
+    setup(lib, fixture) {
+      const { SourceMapConsumer } = lib;
+      const { map } = fixture;
+      return {
+        run() {
+          const smc = new SourceMapConsumer(map);
+          return smc.sources.length;
+        },
+        checksum() {
+          return hashString(
+            0,
+            JSON.stringify(new SourceMapConsumer(map).sources)
           );
-          return h;
         },
       };
     },
@@ -108,6 +160,18 @@ const CASES = [
       const smc = parsedConsumer(lib, fixture);
       const queries = pickSegments(fixture.lines, QUERIES, random(1)).map(
         ([line, s]) => ({ line: line + 1, column: s[0] })
+      );
+      return lookups((q) => smc.originalPositionFor(q), queries);
+    },
+  },
+  {
+    name: 'opf-lub-random',
+    description: `originalPositionFor() with LEAST_UPPER_BOUND × ${QUERIES} random generated positions`,
+    setup(lib, fixture) {
+      const smc = parsedConsumer(lib, fixture);
+      const bias = lib.SourceMapConsumer.LEAST_UPPER_BOUND;
+      const queries = pickSegments(fixture.lines, QUERIES, random(1)).map(
+        ([line, s]) => ({ line: line + 1, column: s[0], bias })
       );
       return lookups((q) => smc.originalPositionFor(q), queries);
     },
@@ -259,6 +323,51 @@ const CASES = [
             0,
             lib.SourceMapGenerator.fromSourceMap(smc).toString()
           );
+        },
+      };
+    },
+  },
+  {
+    name: 'apply-source-map',
+    description:
+      'applySourceMap() of a parsed consumer onto a generator with one mapping per segment',
+    setup(lib, fixture) {
+      const smc = parsedConsumer(lib, fixture);
+      // An outer map whose every mapping points at the same position in
+      // intermediate.js, the file the fixture maps.
+      const args = [];
+      fixture.lines.forEach((segments, line) => {
+        for (const s of segments) {
+          const position = { line: line + 1, column: s[0] };
+          args.push({
+            generated: position,
+            original: position,
+            source: 'intermediate.js',
+          });
+        }
+      });
+      // The sourceRoot and the map path make applySourceMap() rewrite every
+      // source through util.join() and util.relative().
+      const apply = () => {
+        const generator = new lib.SourceMapGenerator({
+          file: 'out.js',
+          sourceRoot: 'http://example.com/app/',
+        });
+        for (let i = 0; i < args.length; i++) generator.addMapping(args[i]);
+        generator.applySourceMap(
+          smc,
+          'intermediate.js',
+          'http://example.com/app/maps'
+        );
+        return generator;
+      };
+      return {
+        run() {
+          keep = apply();
+          return 1;
+        },
+        checksum() {
+          return hashString(0, apply().toString());
         },
       };
     },
