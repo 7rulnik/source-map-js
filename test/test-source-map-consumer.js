@@ -2798,6 +2798,69 @@ test('BasicSourceMapConsumer sorts a large line (n>=20) whose generated columns 
   assert.deepStrictEqual(sortedColumns(consumer), expected);
 });
 
+// Encodes lines of [generated column, source, original line, original column]
+// segments, all absolute and 0-based.
+function encodeSegmentLines(lines) {
+  var previousSource = 0;
+  var previousLine = 0;
+  var previousColumn = 0;
+  return lines
+    .map(function (segments) {
+      var previousGenerated = 0;
+      return segments
+        .map(function (s) {
+          var out =
+            base64VLQ.encode(s[0] - previousGenerated) +
+            base64VLQ.encode(s[1] - previousSource) +
+            base64VLQ.encode(s[2] - previousLine) +
+            base64VLQ.encode(s[3] - previousColumn);
+          previousGenerated = s[0];
+          previousSource = s[1];
+          previousLine = s[2];
+          previousColumn = s[3];
+          return out;
+        })
+        .join(',');
+    })
+    .join(';');
+}
+
+test('BasicSourceMapConsumer sorts a line with a repeated generated column by source and original position', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js', 'b.js'],
+    names: [],
+    mappings: encodeSegmentLines([
+      // A decreasing column.
+      [
+        [5, 0, 0, 0],
+        [2, 0, 1, 0],
+      ],
+      // Column 3 three times, then a later column.
+      [
+        [3, 1, 0, 0],
+        [3, 0, 2, 0],
+        [3, 0, 0, 0],
+        [7, 0, 0, 0],
+      ],
+    ]),
+  });
+  assert.deepStrictEqual(
+    consumer._generatedMappings.map(function (m) {
+      return [m.generatedLine, m.generatedColumn, m.source, m.originalLine];
+    }),
+    [
+      [1, 2, 0, 2],
+      [1, 5, 0, 1],
+      // Same column: by source index, then by original line.
+      [2, 3, 0, 1],
+      [2, 3, 0, 3],
+      [2, 3, 1, 1],
+      [2, 7, 0, 1],
+    ]
+  );
+});
+
 test('BasicSourceMapConsumer sorts originalMappings when generated and original orders disagree', () => {
   // Segment 1: genCol=0, srcIdx=0, origLineDelta=10 (→ origLine 11), origCol=0
   // Segment 2: genColDelta=5, srcIdxDelta=0, origLineDelta=-5 (→ origLine 6), origCol=0
@@ -3357,4 +3420,139 @@ test('SourceMapConsumer.fromSourceMap accepts a generator without ignoreList sup
   });
   generator._generateIgnoreList = undefined;
   assert.deepEqual(SourceMapConsumer.fromSourceMap(generator).ignoreList, []);
+});
+
+test('the original-order index is built only when a reverse lookup needs it', () => {
+  var consumer = new SourceMapConsumer(util.testMap);
+  consumer.originalPositionFor({ line: 1, column: 0 });
+  assert.strictEqual(consumer.__originalMappings, null);
+
+  consumer.generatedPositionFor({ source: 'one.js', line: 1, column: 0 });
+  assert.ok(Array.isArray(consumer.__originalMappings));
+  assert.ok(
+    consumer._generatedMappings.indexOf(consumer._originalMappings[0]) >= 0
+  );
+});
+
+test('a negative source index throws on the first lookup', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a'],
+    names: [],
+    mappings: 'ADAA',
+  });
+  assert.throws(
+    () => consumer.originalPositionFor({ line: 2, column: 0 }),
+    (error) =>
+      error instanceof TypeError && /reading 'push'/.test(error.message)
+  );
+});
+
+test('a lookup throws the errors of an invalid mappings string', () => {
+  function lookup(mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: ['n'],
+      mappings: mappings,
+    });
+    return function () {
+      consumer.originalPositionFor({ line: 1, column: 0 });
+    };
+  }
+  // A separator in the middle of a value ('g' has the continuation bit).
+  assert.throws(lookup('AAAg,A'), {
+    message: 'Invalid base64 digit: ,',
+  });
+  assert.throws(lookup('AAAg;A'), {
+    message: 'Invalid base64 digit: ;',
+  });
+  assert.throws(lookup('AAAA,A!'), { message: 'Invalid base64 digit: !' });
+  // A value cut off by the end of the string.
+  assert.throws(lookup('AAAg'), {
+    message: 'Expected more digits in base 64 VLQ value.',
+  });
+  assert.throws(lookup('AA'), {
+    message: 'Found a source, but no line and column',
+  });
+  assert.throws(lookup('AAA'), {
+    message: 'Found a source and line, but no column',
+  });
+  // The segment has to decode without error before its length is checked.
+  assert.throws(lookup('A!'), { message: 'Invalid base64 digit: !' });
+  assert.throws(lookup('Ag'), {
+    message: 'Expected more digits in base 64 VLQ value.',
+  });
+});
+
+test('a segment with more than five values ignores the extra ones', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: ['n0', 'n1'],
+    // The first segment has a sixth value, 1. The second segment's name
+    // delta is 1, so its name is n1 only if the sixth value was ignored.
+    mappings: 'AAAAAC,CAAAC',
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 0 }), {
+    source: 'a.js',
+    line: 1,
+    column: 0,
+    name: 'n0',
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 1 }), {
+    source: 'a.js',
+    line: 1,
+    column: 0,
+    name: 'n1',
+  });
+});
+
+test('a mappings value that is not a string throws the TypeError it always did', () => {
+  [['AAAA'], Buffer.from('AAAA')].forEach(function (mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: mappings,
+    });
+    assert.throws(
+      function () {
+        consumer.originalPositionFor({ line: 1, column: 0 });
+      },
+      { name: 'TypeError', message: 'aStr.charAt is not a function' }
+    );
+  });
+});
+
+test('a source index past the sources fails only where it is used', () => {
+  // The second mapping's source index is 100000, with one source. (Parsing
+  // pads up to such an index as it always did, so an index too big for an
+  // array still throws RangeError on the first lookup; that needs gigabytes,
+  // so it isn't tested here.)
+  var mappings = 'AAAA,C' + base64VLQ.encode(100000) + 'AA';
+  function consumer() {
+    return new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: mappings,
+    });
+  }
+  assert.deepStrictEqual(
+    consumer().originalPositionFor({ line: 1, column: 0 }),
+    {
+      source: 'a.js',
+      line: 1,
+      column: 0,
+      name: null,
+    }
+  );
+  assert.throws(() => consumer().originalPositionFor({ line: 1, column: 1 }), {
+    message: 'No element indexed by 100000',
+  });
+  assert.deepStrictEqual(
+    consumer().generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
+    { line: 1, column: 0, lastColumn: null }
+  );
 });
