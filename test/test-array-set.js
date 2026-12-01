@@ -144,3 +144,36 @@ test('.at() with out-of-range index throws', () => {
   assert.throws(() => set.at(1), /No element indexed by 1/);
   assert.throws(() => set.at(100), /No element indexed by 100/);
 });
+
+test('.fromArray() with duplicates answers every query like add() would', () => {
+  var set = ArraySet.fromArray(['a', 'b', 'a', 'hasOwnProperty'], true);
+  assert.strictEqual(set.at(2), 'a');
+  assert.deepStrictEqual(set.toArray(), ['a', 'b', 'a', 'hasOwnProperty']);
+  assert.strictEqual(set.indexOf('a'), 0);
+  assert.strictEqual(set.indexOf('hasOwnProperty'), 3);
+  assert.strictEqual(set.has('b'), true);
+  assert.strictEqual(set.has('c'), false);
+  assert.strictEqual(set.size(), 3);
+  assert.throws(() => set.indexOf('c'), { message: '"c" is not in the set.' });
+  set.add('c');
+  assert.strictEqual(set.indexOf('c'), 4);
+  set.add('a', true);
+  assert.strictEqual(set.indexOf('a'), 0);
+  assert.strictEqual(set.at(5), 'a');
+  // The array passed in isn't shared.
+  var input = ['x'];
+  var copy = ArraySet.fromArray(input, true);
+  input.push('y');
+  assert.deepStrictEqual(copy.toArray(), ['x']);
+  // Each query on a fresh set, before any other.
+  assert.strictEqual(ArraySet.fromArray(['a', 'a'], true).size(), 1);
+  assert.strictEqual(ArraySet.fromArray(['a', 'b'], true).indexOf('b'), 1);
+  assert.strictEqual(ArraySet.fromArray(['a'], true).has('a'), true);
+  var added = ArraySet.fromArray(['a'], true);
+  added.add('a');
+  assert.deepStrictEqual(added.toArray(), ['a']);
+  // It's still an ArraySet.
+  assert.ok(set instanceof ArraySet);
+  assert.strictEqual(set.constructor, ArraySet);
+  assert.throws(() => ArraySet.fromArray(null, true), TypeError);
+});
