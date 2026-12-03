@@ -4138,3 +4138,199 @@ test('the per-line index is skipped when the last line is far past the mappings 
   oneLine.originalPositionFor({ line: 1, column: 0 });
   assert.strictEqual(oneLine._lineStarts, false);
 });
+
+test('IndexedSourceMapConsumer multi-section lookups, cache fast-paths, duplicate offsets, and large column offsets', () => {
+  var sections = [];
+  for (var i = 0; i < 16; i++) {
+    var offsetLine = i < 8 ? 1 : i - 5;
+    var offsetCol = i < 8 ? i * 10 + 4 : (i % 3) * 5;
+    sections.push({
+      offset: { line: offsetLine, column: offsetCol },
+      map: {
+        version: 3,
+        sourceRoot: i % 2 === 0 ? 'src' : undefined,
+        sources: ['s' + (i % 4) + '.js', 'unused' + i + '.js'],
+        names: ['n' + (i % 3), 'n' + (i % 3), 'extra' + i],
+        mappings: 'AAAAA,GAAGE;AACAA',
+      },
+    });
+  }
+  var indexedMap = { version: 3, file: 'bundle.js', sections: sections };
+  var consumer = new SourceMapConsumer(indexedMap);
+
+  assert.throws(
+    () => consumer.originalPositionFor({ column: 0 }),
+    /"line" is a required argument\./
+  );
+  assert.throws(
+    () => consumer.originalPositionFor({ line: 1 }),
+    /"column" is a required argument\./
+  );
+
+  var queries = [
+    { line: 1, column: 0 },
+    { line: 2, column: 2 },
+  ];
+  for (var s = 0; s < sections.length; s++) {
+    var off = sections[s].offset;
+    queries.push({ line: off.line + 1, column: off.column });
+    queries.push({ line: off.line + 1, column: off.column + 3 });
+    queries.push({ line: off.line + 2, column: 0 });
+  }
+  queries.push({ line: 100, column: 50 });
+
+  queries.forEach(function (q) {
+    assert.deepStrictEqual(
+      consumer.originalPositionFor(q),
+      new SourceMapConsumer(indexedMap).originalPositionFor(q)
+    );
+  });
+
+  for (var k = queries.length - 1; k >= 0; k--) {
+    assert.deepStrictEqual(
+      consumer.originalPositionFor(queries[k]),
+      new SourceMapConsumer(indexedMap).originalPositionFor(queries[k])
+    );
+  }
+
+  // Equal section offsets disable strict-order fast-path and still match binary search
+  var dupOffsets = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA' },
+      },
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sources: ['b.js'], names: [], mappings: 'AAAA' },
+      },
+    ],
+  });
+  assert.strictEqual(
+    dupOffsets.originalPositionFor({ line: 1, column: 0 }).source,
+    'a.js'
+  );
+  assert.strictEqual(
+    dupOffsets.originalPositionFor({ line: 1, column: 3 }).source,
+    'b.js'
+  );
+
+  // Offset column exceeding 2^31 - 1 (safe integer stored in Float64Array)
+  var hugeCol = 3000000000;
+  var hugeConsumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: hugeCol },
+        map: { version: 3, sources: ['big.js'], names: [], mappings: 'AAAA' },
+      },
+    ],
+  });
+  assert.deepStrictEqual(
+    hugeConsumer.originalPositionFor({ line: 1, column: hugeCol - 1 }),
+    { source: null, line: null, column: null, name: null }
+  );
+  assert.deepStrictEqual(
+    hugeConsumer.originalPositionFor({ line: 1, column: hugeCol }),
+    { source: 'big.js', line: 1, column: 0, name: null }
+  );
+});
+
+test('IndexedSourceMapConsumer lazy originalMappings, reverse lookups, out-of-range source, and same-column reordering', () => {
+  var indexedMap = {
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sourceRoot: 'app',
+          // c.js is unmapped in section 0, mapped in section 1
+          sources: ['a.js', 'b.js', 'c.js'],
+          names: ['dup', 'dup', 'fn'],
+          mappings: 'A,CAAAA,GCAAK,IAAAE;AACA;AACA;AACA',
+        },
+      },
+      {
+        offset: { line: 4, column: 2 },
+        map: {
+          version: 3,
+          sourceRoot: 'app',
+          // Two mappings at the same generated column (0) referencing c.js then a.js,
+          // whose outer source indices invert order (c.js -> 2, a.js -> 0)
+          sources: ['c.js', 'a.js'],
+          names: ['fn', 'other'],
+          mappings: 'AAAAA,ACAAA',
+        },
+      },
+    ],
+  };
+
+  var consumer = new SourceMapConsumer(indexedMap);
+  assert.strictEqual(consumer.__generatedMappings, null);
+  assert.strictEqual(consumer.__originalMappings, null);
+
+  var genOrder = [];
+  consumer.eachMapping(function (m) {
+    genOrder.push([
+      m.generatedLine,
+      m.generatedColumn,
+      m.source,
+      m.originalLine,
+      m.originalColumn,
+      m.name,
+    ]);
+  });
+  assert.strictEqual(consumer.__originalMappings, null);
+  for (var i = 1; i < genOrder.length; i++) {
+    assert.ok(
+      genOrder[i][0] > genOrder[i - 1][0] ||
+        (genOrder[i][0] === genOrder[i - 1][0] &&
+          genOrder[i][1] >= genOrder[i - 1][1])
+    );
+  }
+
+  // Exercise >16 reverse lookups including c.js (unmapped in section 0, mapped in section 1)
+  for (var r = 0; r < 20; r++) {
+    assert.deepStrictEqual(
+      consumer.generatedPositionFor({ source: 'app/c.js', line: 1, column: 0 }),
+      { line: 5, column: 2, lastColumn: null }
+    );
+    assert.deepStrictEqual(
+      consumer.generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
+      { line: 1, column: 1, lastColumn: null }
+    );
+  }
+  assert.ok(Array.isArray(consumer.__originalMappings));
+
+  var origOrder = [];
+  consumer.eachMapping(
+    function (m) {
+      origOrder.push([m.source, m.originalLine, m.name]);
+    },
+    null,
+    SourceMapConsumer.ORIGINAL_ORDER
+  );
+  assert.ok(origOrder.length > 0);
+
+  // Out-of-range source index in a section throws 'No element indexed by N'
+  var badIndexed = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['a.js'],
+          names: [],
+          mappings: 'AAAA,C' + base64VLQ.encode(10) + 'AA',
+        },
+      },
+    ],
+  });
+  assert.throws(
+    () => badIndexed.eachMapping(() => {}),
+    /No element indexed by 10/
+  );
+});

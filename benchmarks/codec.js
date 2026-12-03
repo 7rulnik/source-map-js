@@ -81,4 +81,55 @@ function decode(mappings) {
   return lines;
 }
 
+function encodeVlq(value) {
+  let vlq = value < 0 ? -value * 2 + 1 : value * 2;
+  let out = '';
+  do {
+    let digit = vlq & 31;
+    vlq = Math.floor(vlq / 32);
+    if (vlq > 0) digit |= 32;
+    out += CHARS[digit];
+  } while (vlq > 0);
+  return out;
+}
+
+// Inverse of decode(): encodes lines of absolute 0-based segments into a VLQ
+// "mappings" string.
+function encode(lines) {
+  let prevSource = 0;
+  let prevOriginalLine = 0;
+  let prevOriginalColumn = 0;
+  let prevName = 0;
+  const encodedLines = new Array(lines.length);
+
+  for (let i = 0; i < lines.length; i++) {
+    const segments = lines[i];
+    let prevGeneratedColumn = 0;
+    let lineStr = '';
+    for (let j = 0; j < segments.length; j++) {
+      if (j > 0) lineStr += ',';
+      const s = segments[j];
+      lineStr += encodeVlq(s[0] - prevGeneratedColumn);
+      prevGeneratedColumn = s[0];
+      if (s.length >= 4) {
+        lineStr +=
+          encodeVlq(s[1] - prevSource) +
+          encodeVlq(s[2] - prevOriginalLine) +
+          encodeVlq(s[3] - prevOriginalColumn);
+        prevSource = s[1];
+        prevOriginalLine = s[2];
+        prevOriginalColumn = s[3];
+        if (s.length >= 5) {
+          lineStr += encodeVlq(s[4] - prevName);
+          prevName = s[4];
+        }
+      }
+    }
+    encodedLines[i] = lineStr;
+  }
+
+  return encodedLines.join(';');
+}
+
 exports.decode = decode;
+exports.encode = encode;
