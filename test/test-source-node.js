@@ -819,3 +819,237 @@ test('no-arg constructor', () => {
   node.add('hello');
   assert.equal(node.toString(), 'hello');
 });
+
+test(
+  '.fromStringWithSourceMap() single line with many mappings and relativePath',
+  forEachNewline((nl) => {
+    var gen = new SourceMapGenerator({
+      file: 'bundle.js',
+      sourceRoot: 'src',
+    });
+    var codeParts = ['/*hdr*/'];
+    var col = codeParts[0].length;
+    for (var i = 0; i < 600; i++) {
+      var token = 'v' + i + '=' + (i % 7) + ';';
+      if (i % 15 === 0) {
+        gen.addMapping({ generated: { line: 1, column: col } });
+      } else {
+        gen.addMapping({
+          generated: { line: 1, column: col },
+          original: { line: (i % 20) + 1, column: (i % 5) * 2 },
+          source: 'mod' + (i % 6) + '.js',
+          name: i % 3 === 0 ? 'sym' + (i % 4) : undefined,
+        });
+      }
+      codeParts.push(token);
+      col += token.length;
+    }
+    gen.setSourceContent('mod0.js', 'const mod0 = 1;');
+    var fullCode = codeParts.join('') + nl + '// footer';
+    var smc = new SourceMapConsumer(gen.toString());
+
+    var node = SourceNode.fromStringWithSourceMap(fullCode, smc, 'maps');
+    assert.equal(node.toString(), fullCode);
+
+    var roundTrip = node.toStringWithSourceMap({ file: 'bundle.js' });
+    assert.equal(roundTrip.code, fullCode);
+    var rtConsumer = new SourceMapConsumer(roundTrip.map.toString());
+    assert.equal(
+      rtConsumer.sourceContentFor('maps/src/mod0.js'),
+      'const mod0 = 1;'
+    );
+    var checkPos = rtConsumer.originalPositionFor({ line: 1, column: 7 + 5 });
+    assert.equal(checkPos.source, 'maps/src/mod1.js');
+  })
+);
+
+test('.fromStringWithSourceMap() edge cases: empty code, repeated columns, past EOL/EOF, bare CR, reassigned sourceRoot, duck-typed consumer', () => {
+  var emptyNode = SourceNode.fromStringWithSourceMap(
+    '',
+    new SourceMapConsumer(util.emptyMap)
+  );
+  assert.equal(emptyNode.toString(), '');
+
+  var mappedEmpty = SourceNode.fromStringWithSourceMap(
+    '',
+    new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: 'AAAA',
+    })
+  );
+  assert.equal(mappedEmpty.toString(), '');
+
+  // Reassigned sourceRoot exercises non-absoluteSources fallback + joinRelative cache hits
+  var reassignedSmc = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: 'orig',
+    sources: ['a.js', 'b.js'],
+    names: [],
+    mappings: 'AAAA,ECAA,EDAA',
+  });
+  reassignedSmc.sourceRoot = 'newroot';
+  var reassignedNode = SourceNode.fromStringWithSourceMap(
+    'xxyyzz',
+    reassignedSmc,
+    'maps'
+  );
+  assert.equal(reassignedNode.toString(), 'xxyyzz');
+  assert.equal(
+    reassignedNode.toStringWithSourceMap({ file: 'out.js' }).map.toJSON()
+      .sources[0],
+    'maps/newroot/a.js'
+  );
+
+  // Multiple mappings at the same column, mapping past EOL, and multiple lines past EOF
+  var edgeGen = new SourceMapGenerator({ file: 'edge.js' });
+  edgeGen.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+  });
+  edgeGen.addMapping({
+    generated: { line: 1, column: 2 },
+    original: { line: 1, column: 2 },
+    source: 'a.js',
+  });
+  edgeGen.addMapping({
+    generated: { line: 1, column: 2 },
+    original: { line: 2, column: 0 },
+    source: 'a.js',
+  });
+  edgeGen.addMapping({
+    generated: { line: 1, column: 50 },
+    original: { line: 3, column: 0 },
+    source: 'a.js',
+  });
+  edgeGen.addMapping({
+    generated: { line: 5, column: 0 },
+    original: { line: 4, column: 0 },
+    source: 'a.js',
+  });
+  edgeGen.addMapping({
+    generated: { line: 8, column: 3 },
+    original: { line: 5, column: 0 },
+    source: 'a.js',
+  });
+
+  var codeWithBareCr = 'ab\rcd\r\nef';
+  var edgeNode = SourceNode.fromStringWithSourceMap(
+    codeWithBareCr,
+    new SourceMapConsumer(edgeGen.toString())
+  );
+  assert.equal(edgeNode.toString(), codeWithBareCr);
+
+  // Duck-typed custom SourceMapConsumer with alternating sources and undefined source
+  var customConsumer = {
+    sources: ['x.js', 'y.js'],
+    eachMapping(cb) {
+      cb({
+        generatedLine: 1,
+        generatedColumn: 0,
+        source: 'x.js',
+        originalLine: 1,
+        originalColumn: 0,
+        name: 'fn',
+      });
+      cb({
+        generatedLine: 1,
+        generatedColumn: 1,
+        source: 'y.js',
+        originalLine: 1,
+        originalColumn: 0,
+        name: null,
+      });
+      cb({
+        generatedLine: 1,
+        generatedColumn: 2,
+        source: 'x.js',
+        originalLine: 2,
+        originalColumn: 0,
+        name: 'fn',
+      });
+      cb({
+        generatedLine: 1,
+        generatedColumn: 3,
+        source: undefined,
+      });
+    },
+    sourceContentFor(src) {
+      return src === 'x.js' ? 'content-x' : null;
+    },
+  };
+  var duckNode = SourceNode.fromStringWithSourceMap(
+    'abcd',
+    customConsumer,
+    'dir'
+  );
+  assert.equal(duckNode.toString(), 'abcd');
+  assert.equal(duckNode.sourceContents['dir/x.js'], 'content-x');
+});
+
+test('.toString(), .toStringWithSourceMap(), custom walk, and sourceContents getter/setter', () => {
+  var fresh = new SourceNode();
+  assert.deepStrictEqual(fresh.sourceContents, {});
+  fresh.sourceContents = { a: 'A' };
+  assert.deepStrictEqual(fresh.sourceContents, { a: 'A' });
+
+  var node = new SourceNode(null, null, null, [
+    '',
+    new SourceNode(1, 0, 'a.js', ['first\n\nsecond\n', '', 'third']),
+    new SourceNode(2, 4, 'b.js', 'fourth\r\nfifth\r\n'),
+    'unmapped',
+  ]);
+  assert.equal(
+    node.toString(),
+    'first\n\nsecond\nthirdfourth\r\nfifth\r\nunmapped'
+  );
+  var res = node.toStringWithSourceMap({ file: 'out.js' });
+  assert.equal(res.code, node.toString());
+
+  var smc = new SourceMapConsumer(res.map.toString());
+  assert.equal(smc.originalPositionFor({ line: 1, column: 0 }).source, 'a.js');
+  assert.equal(smc.originalPositionFor({ line: 2, column: 0 }).source, 'a.js');
+  assert.equal(smc.originalPositionFor({ line: 3, column: 0 }).source, 'a.js');
+  assert.equal(smc.originalPositionFor({ line: 4, column: 0 }).source, 'a.js');
+  assert.equal(smc.originalPositionFor({ line: 4, column: 5 }).source, 'b.js');
+  assert.equal(smc.originalPositionFor({ line: 5, column: 0 }).source, 'b.js');
+  assert.equal(smc.originalPositionFor({ line: 6, column: 0 }).source, null);
+
+  // Overridden .walk on root and child nodes (including mapped -> unmapped transition)
+  var customRoot = new SourceNode();
+  customRoot.walk = function (fn) {
+    fn('custom1\ncustom2', {
+      source: 'c.js',
+      line: 10,
+      column: 2,
+      name: 'k',
+    });
+    fn(';tail', {
+      source: null,
+      line: null,
+      column: null,
+      name: null,
+    });
+  };
+  assert.equal(customRoot.toString(), 'custom1\ncustom2;tail');
+  var customRes = customRoot.toStringWithSourceMap({ file: 'out.js' });
+  assert.equal(customRes.code, 'custom1\ncustom2;tail');
+  var customSmc = new SourceMapConsumer(customRes.map.toString());
+  assert.deepStrictEqual(
+    customSmc.originalPositionFor({ line: 2, column: 0 }),
+    { source: 'c.js', line: 10, column: 2, name: 'k' }
+  );
+  assert.strictEqual(
+    customSmc.originalPositionFor({ line: 2, column: 8 }).source,
+    null
+  );
+
+  // Validation error still throws through map.addMapping fallback on invalid line
+  var badNode = new SourceNode(0, 0, 'bad.js', 'x');
+  assert.throws(
+    () => badNode.toStringWithSourceMap({ file: 'out.js' }),
+    /Invalid mapping/
+  );
+});
