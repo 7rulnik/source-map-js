@@ -5,6 +5,8 @@
 // and a seeded PRNG, never from a library under test, so every library gets
 // the same queries.
 
+const { encode } = require('./codec');
+
 // mulberry32
 function random(seed) {
   let a = seed | 0;
@@ -121,6 +123,123 @@ function addMappingArgs(fixture) {
   return args;
 }
 
+// Splits a decoded fixture into an indexed source map with ~targetSections
+// non-overlapping sections (both line- and column-offset) and section-local
+// sources, names and re-encoded VLQ mappings.
+function buildIndexedMap(fixture, targetSections = 32) {
+  const { map, lines } = fixture;
+  const { sources, names = [], sourceRoot, sourcesContent } = map;
+  const hasContents = Array.isArray(sourcesContent);
+
+  const flatLine = [];
+  const flatSeg = [];
+  for (let i = 0; i < lines.length; i++) {
+    let segs = lines[i];
+    for (let j = 1; j < segs.length; j++) {
+      if (segs[j][0] < segs[j - 1][0]) {
+        segs = segs.slice().sort((a, b) => a[0] - b[0]);
+        break;
+      }
+    }
+    for (let j = 0; j < segs.length; j++) {
+      flatLine.push(i);
+      flatSeg.push(segs[j]);
+    }
+  }
+
+  const total = flatLine.length;
+  const sections = [];
+  if (total > 0) {
+    const numSections = Math.min(targetSections, total);
+    let start = 0;
+    for (let k = 0; k < numSections && start < total; k++) {
+      const targetEnd =
+        k === numSections - 1
+          ? total
+          : Math.floor(((k + 1) * total) / numSections);
+      let end = Math.max(start + 1, targetEnd);
+      while (
+        end < total &&
+        flatLine[end] === flatLine[end - 1] &&
+        flatSeg[end][0] <= flatSeg[end - 1][0]
+      ) {
+        end++;
+      }
+
+      const offsetLine = flatLine[start];
+      const offsetColumn = flatSeg[start][0];
+      const lastLine = flatLine[end - 1];
+      const localLines = Array.from(
+        { length: lastLine - offsetLine + 1 },
+        () => []
+      );
+      const srcMap = new Map();
+      const localSources = [];
+      const localSourcesContent = hasContents ? [] : undefined;
+      const nameMap = new Map();
+      const localNames = [];
+
+      for (let idx = start; idx < end; idx++) {
+        const line = flatLine[idx];
+        const s = flatSeg[idx];
+        const localLine = line - offsetLine;
+        const localCol = line === offsetLine ? s[0] - offsetColumn : s[0];
+        if (s.length === 1) {
+          localLines[localLine].push([localCol]);
+        } else {
+          let localSrc = srcMap.get(s[1]);
+          if (localSrc === undefined) {
+            localSrc = localSources.length;
+            srcMap.set(s[1], localSrc);
+            localSources.push(sources[s[1]]);
+            if (hasContents) {
+              const c = sourcesContent[s[1]];
+              localSourcesContent.push(c === undefined ? null : c);
+            }
+          }
+          if (s.length >= 5) {
+            let localName = nameMap.get(s[4]);
+            if (localName === undefined) {
+              localName = localNames.length;
+              nameMap.set(s[4], localName);
+              localNames.push(names[s[4]]);
+            }
+            localLines[localLine].push([
+              localCol,
+              localSrc,
+              s[2],
+              s[3],
+              localName,
+            ]);
+          } else {
+            localLines[localLine].push([localCol, localSrc, s[2], s[3]]);
+          }
+        }
+      }
+
+      const sectionMap = {
+        version: 3,
+        sources: localSources,
+        names: localNames,
+        mappings: encode(localLines),
+      };
+      if (sourceRoot !== undefined) sectionMap.sourceRoot = sourceRoot;
+      if (localSourcesContent !== undefined) {
+        sectionMap.sourcesContent = localSourcesContent;
+      }
+      sections.push({
+        offset: { line: offsetLine, column: offsetColumn },
+        map: sectionMap,
+      });
+      start = end;
+    }
+  }
+
+  const indexed = { version: 3, sections };
+  if (map.file !== undefined) indexed.file = map.file;
+  return indexed;
+}
+
 module.exports = {
   random,
   mix,
@@ -131,4 +250,5 @@ module.exports = {
   hasSource,
   pickOriginalLines,
   addMappingArgs,
+  buildIndexedMap,
 };
