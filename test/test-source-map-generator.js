@@ -1440,3 +1440,509 @@ test('addMapping() reads generated as util.getArg() did', () => {
   generator.addMapping(Object.create({ generated: { line: 1, column: 0 } }));
   assert.strictEqual(generator.toJSON().mappings, 'A');
 });
+
+test('columnar sorting matches lexicographical source, original, name, and null order', () => {
+  var inputs = [
+    // Register 'z.js' before 'a.js' and 'zName' before 'aName' so sourceIdx/nameIdx
+    // order is the reverse of lexicographical string order.
+    {
+      generated: { line: 2, column: 5 },
+      original: { line: 1, column: 0 },
+      source: 'z.js',
+      name: 'zName',
+    },
+    // Same generated position (1, 4) with every tie-breaker combination:
+    // null source, 'z.js', 'a.js', originalLine, originalColumn, null name, 'zName', 'aName', and exact duplicate.
+    { generated: { line: 1, column: 4 } },
+    {
+      generated: { line: 1, column: 4 },
+      original: { line: 3, column: 0 },
+      source: 'z.js',
+    },
+    {
+      generated: { line: 1, column: 4 },
+      original: { line: 4, column: 0 },
+      source: 'a.js',
+    },
+    {
+      generated: { line: 1, column: 4 },
+      original: { line: 2, column: 10 },
+      source: 'a.js',
+    },
+    {
+      generated: { line: 1, column: 4 },
+      original: { line: 2, column: 5 },
+      source: 'a.js',
+    },
+    {
+      generated: { line: 1, column: 4 },
+      original: { line: 2, column: 5 },
+      source: 'a.js',
+      name: 'zName',
+    },
+    {
+      generated: { line: 1, column: 4 },
+      original: { line: 2, column: 5 },
+      source: 'a.js',
+      name: 'aName',
+    },
+    {
+      generated: { line: 1, column: 4 },
+      original: { line: 2, column: 5 },
+      source: 'a.js',
+      name: 'aName',
+    },
+    { generated: { line: 1, column: 4 } },
+  ];
+  // Add >20 out-of-order mappings to exercise both partition branches in columnar quicksort.
+  for (var col = 30; col >= 6; col--) {
+    inputs.push({
+      generated: { line: 1, column: col },
+      original: { line: 1, column: col },
+      source: col % 2 === 0 ? 'z.js' : 'a.js',
+      name: col % 3 === 0 ? 'aName' : 'zName',
+    });
+  }
+
+  var gen = new SourceMapGenerator({ file: 'out.js', sourceRoot: 'src' });
+  var objGen = new SourceMapGenerator({ file: 'out.js', sourceRoot: 'src' });
+  objGen._mappings._materialize();
+
+  for (var i = 0; i < inputs.length; i++) {
+    gen.addMapping(inputs[i]);
+    objGen.addMapping(inputs[i]);
+  }
+
+  assert.strictEqual(gen._mappings._objectMode, false);
+  var columnarStr = gen.toString();
+  var columnarJson = gen.toJSON();
+  assert.strictEqual(columnarStr, JSON.stringify(columnarJson));
+  assert.strictEqual(columnarStr, objGen.toString());
+  assert.deepStrictEqual(columnarJson, objGen.toJSON());
+
+  // At (1, 4), sorted order in MappingList must be:
+  // a.js (2,5,'aName') x2, a.js (2,5,'zName'), a.js (2,5,null), a.js (2,10,null), a.js (4,0,null), z.js (3,0,null), null source x2.
+  var atCol4 = gen._mappings
+    .toArray()
+    .filter(function (m) {
+      return m.generatedLine === 1 && m.generatedColumn === 4;
+    })
+    .map(function (m) {
+      return [m.source, m.originalLine, m.originalColumn, m.name];
+    });
+  assert.deepStrictEqual(atCol4, [
+    ['a.js', 2, 5, 'aName'],
+    ['a.js', 2, 5, 'aName'],
+    ['a.js', 2, 5, 'zName'],
+    ['a.js', 2, 5, null],
+    ['a.js', 2, 10, null],
+    ['a.js', 4, 0, null],
+    ['z.js', 3, 0, null],
+    [null, false, false, null],
+    [null, false, false, null],
+  ]);
+});
+
+test('toString() matches JSON.stringify(toJSON()) across optional fields and overrides', () => {
+  var gen = new SourceMapGenerator({ file: 'bundle.js', sourceRoot: '/app' });
+  gen.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'vendor.js',
+    name: 'init',
+  });
+  gen.addMapping({
+    generated: { line: 1, column: 100 },
+    original: { line: 50, column: 80 },
+    source: 'main.js',
+    name: 'run',
+  });
+  gen.setSourceContent('vendor.js', 'function init() {\n  return "ok";\n}\n');
+  gen._setIgnored('vendor.js');
+
+  assert.strictEqual(gen.toString(), JSON.stringify(gen.toJSON()));
+
+  // Subclass overriding toJSON() must be respected by toString().
+  function CustomGenerator(args) {
+    SourceMapGenerator.call(this, args);
+  }
+  CustomGenerator.prototype = Object.create(SourceMapGenerator.prototype);
+  CustomGenerator.prototype.toJSON = function () {
+    var json = SourceMapGenerator.prototype.toJSON.call(this);
+    json.x_custom = [1, 2];
+    return json;
+  };
+  var sub = new CustomGenerator({ file: 'sub.js' });
+  sub.addMapping({ generated: { line: 1, column: 0 } });
+  assert.strictEqual(sub.toString(), JSON.stringify(sub.toJSON()));
+  assert.ok(sub.toString().includes('"x_custom":[1,2]'));
+
+  // Non-string file falls back cleanly to JSON.stringify(toJSON()).
+  var numericFileGen = new SourceMapGenerator({ file: 42 });
+  numericFileGen.addMapping({ generated: { line: 1, column: 0 } });
+  assert.strictEqual(
+    numericFileGen.toString(),
+    JSON.stringify(numericFileGen.toJSON())
+  );
+});
+
+test('MappingList materialization, standalone usage, and >31-bit coordinates', () => {
+  var MappingList = require('../lib/mapping-list').MappingList;
+  var standalone = new MappingList();
+  standalone.add({
+    generatedLine: 2,
+    generatedColumn: 0,
+    originalLine: false,
+    originalColumn: false,
+    source: null,
+    name: null,
+  });
+  standalone.add({
+    generatedLine: 1,
+    generatedColumn: 0,
+    originalLine: 1,
+    originalColumn: 0,
+    source: 'a.js',
+    name: null,
+  });
+  var seen = [];
+  standalone.unsortedForEach(function (m) {
+    seen.push(m.generatedLine);
+  });
+  assert.deepStrictEqual(seen, [2, 1]);
+  assert.strictEqual(standalone.toArray()[0].generatedLine, 1);
+
+  // Columnar capacity growth (>128 entries) + materialization via unsortedForEach / >31-bit coord.
+  var genForEach = new SourceMapGenerator();
+  genForEach.addMapping({ generated: { line: 1, column: 2 } });
+  var visitedCols = [];
+  genForEach._mappings.unsortedForEach(function (m) {
+    visitedCols.push(m.generatedColumn);
+  });
+  assert.deepStrictEqual(visitedCols, [2]);
+  assert.strictEqual(genForEach._mappings._objectMode, true);
+
+  var gen = new SourceMapGenerator({ file: 'big.js' });
+  for (var i = 0; i < 150; i++) {
+    gen.addMapping({
+      generated: { line: 1, column: i },
+      original: { line: 1, column: i },
+      source: 's.js',
+      name: 'n' + (i % 20),
+    });
+  }
+  assert.strictEqual(gen._mappings._objectMode, false);
+
+  // Adding a 2^31 column switches to _objectMode and exercises _validateMapping valid branches.
+  var twoTo31 = Math.pow(2, 31);
+  gen.addMapping({
+    generated: { line: 2, column: twoTo31 },
+  });
+  gen.addMapping({
+    generated: { line: 3, column: twoTo31 },
+    original: { line: 2, column: 0 },
+    source: 's2.js',
+    name: 'bigCol',
+  });
+  // Duplicate in _objectMode + line gap > 64 + buffer boundary in _objectMode.
+  gen.addMapping({
+    generated: { line: 3, column: twoTo31 },
+    original: { line: 2, column: 0 },
+    source: 's2.js',
+    name: 'bigCol',
+  });
+  for (var c = 0; c < 4000; c++) {
+    gen.addMapping({
+      generated: { line: 4, column: c },
+      original: { line: 1, column: c },
+      source: 's2.js',
+      name: 'n' + (c % 5),
+    });
+  }
+  gen.addMapping({
+    generated: { line: 100, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 's.js',
+  });
+  assert.strictEqual(gen._mappings._objectMode, true);
+  assert.strictEqual(gen.toString(), JSON.stringify(gen.toJSON()));
+});
+
+test('direct _mappings.add() and _sources replacement compatibility', () => {
+  // Replacing _sources before any mappings are added keeps columnar mode working.
+  var ArraySet = require('../lib/array-set').ArraySet;
+  var gen1 = new SourceMapGenerator();
+  gen1._sources = new ArraySet();
+  gen1._sources.add('custom.js');
+  gen1._mappings.add({
+    generatedLine: 1,
+    generatedColumn: 0,
+    originalLine: false,
+    originalColumn: false,
+    source: null,
+    name: null,
+  });
+  gen1._mappings.add({
+    generatedLine: 1,
+    generatedColumn: 5,
+    originalLine: 1,
+    originalColumn: 0,
+    source: 'custom.js',
+    name: null,
+  });
+  assert.strictEqual(gen1._mappings._objectMode, false);
+  assert.strictEqual(gen1.toJSON().mappings, 'A,KAAA');
+
+  // Direct _mappings.add() with a source not yet in _sources falls back to _objectMode
+  // and throws if never added, or succeeds once added.
+  var gen2 = new SourceMapGenerator();
+  gen2._mappings.add({
+    generatedLine: 1,
+    generatedColumn: 0,
+    originalLine: 1,
+    originalColumn: 0,
+    source: 'late.js',
+    name: 'lateName',
+  });
+  assert.strictEqual(gen2._mappings._objectMode, true);
+  assert.throws(() => gen2.toString(), /"late\.js" is not in the set/);
+  gen2._sources.add('late.js');
+  assert.throws(() => gen2.toString(), /"lateName" is not in the set/);
+  gen2._names.add('lateName');
+  assert.strictEqual(gen2.toJSON().mappings, 'AAAAA');
+});
+
+test('applySourceMap on columnar and object-mode generators, including custom consumers', () => {
+  // Columnar generator with untouched named mappings + custom consumer without _parseMappings
+  var gen = new SourceMapGenerator({ file: 'out.js', sourceRoot: 'root' });
+  gen.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'keep.js',
+    name: 'keepName',
+  });
+  gen.addMapping({
+    generated: { line: 1, column: 5 },
+    original: { line: 1, column: 2 },
+    source: 'keep.js',
+    name: 'keepName',
+  });
+  gen.addMapping({
+    generated: { line: 1, column: 10 },
+    original: { line: 1, column: 0 },
+    source: 'mid.js',
+    name: 'outerName',
+  });
+  gen.addMapping({
+    generated: { line: 1, column: 15 },
+    original: { line: 1, column: 4 },
+    source: 'mid.js',
+    name: 'outerName2',
+  });
+  gen.addMapping({
+    generated: { line: 1, column: 20 },
+    original: { line: 1, column: 8 },
+    source: 'mid.js',
+  });
+
+  var customConsumer = {
+    file: 'root/mid.js',
+    sources: ['orig.js'],
+    sourceContentFor: function () {
+      return 'orig content';
+    },
+    originalPositionFor: function (pos) {
+      if (pos.column === 0) {
+        return { source: 'orig.js', line: 10, column: 1, name: 'innerName' };
+      }
+      if (pos.column === 4) {
+        return { source: 'orig.js', line: 10, column: 5, name: 'innerName' };
+      }
+      return { source: 'orig.js', line: 10, column: 9, name: null };
+    },
+  };
+
+  gen.applySourceMap(customConsumer, null, 'sub');
+  assert.strictEqual(gen._mappings._objectMode, false);
+  assert.deepStrictEqual(gen.toJSON().sources, ['keep.js', 'sub/orig.js']);
+  assert.deepStrictEqual(gen.toJSON().names, ['keepName', 'innerName']);
+
+  // Fallback mid-loop in _applySourceMapColumnar when consumer returns >31-bit line,
+  // and subsequent applySourceMap in _objectMode.
+  var genFallback = new SourceMapGenerator({
+    file: 'out.js',
+    sourceRoot: 'app',
+  });
+  genFallback.addMapping({ generated: { line: 1, column: 0 } });
+  genFallback.addMapping({
+    generated: { line: 1, column: 4 },
+    original: { line: 1, column: 0 },
+    source: 'mid.js',
+    name: 'n1',
+  });
+  genFallback.addMapping({
+    generated: { line: 1, column: 8 },
+    original: { line: 2, column: 0 },
+    source: 'mid.js',
+    name: 'n2',
+  });
+  var hugeLine = Math.pow(2, 31) + 5;
+  genFallback.applySourceMap(
+    {
+      file: 'app/mid.js',
+      sources: [],
+      sourceContentFor: function () {
+        return null;
+      },
+      originalPositionFor: function (pos) {
+        if (pos.line === 1) {
+          return { source: 'leaf.js', line: 1, column: 0, name: 'a' };
+        }
+        return { source: 'leaf.js', line: hugeLine, column: 0, name: 'b' };
+      },
+    },
+    'app/mid.js',
+    'app/dir'
+  );
+  assert.strictEqual(genFallback._mappings._objectMode, true);
+  assert.strictEqual(genFallback._mappings.toArray()[2].originalLine, hugeLine);
+
+  // Now run applySourceMap again while already in _objectMode.
+  genFallback.applySourceMap(
+    {
+      file: 'app/dir/leaf.js',
+      sources: [],
+      sourceContentFor: function () {
+        return null;
+      },
+      originalPositionFor: function () {
+        return { source: 'final.js', line: 3, column: 2, name: 'c' };
+      },
+    },
+    'app/dir/leaf.js',
+    'app/dir2'
+  );
+  assert.deepStrictEqual(genFallback.toJSON().sources, ['dir2/final.js']);
+  assert.deepStrictEqual(genFallback.toJSON().names, ['c']);
+});
+
+test('SourceMapGenerator fallback when global Map and TextDecoder are unavailable', () => {
+  var savedMap = global.Map;
+  var savedTextDecoder = global.TextDecoder;
+  var arraySetPath = require.resolve('../lib/array-set');
+  var mappingListPath = require.resolve('../lib/mapping-list');
+  var genPath = require.resolve('../lib/source-map-generator');
+  var savedArraySet = require.cache[arraySetPath];
+  var savedMappingList = require.cache[mappingListPath];
+  var savedGen = require.cache[genPath];
+  delete require.cache[arraySetPath];
+  delete require.cache[mappingListPath];
+  delete require.cache[genPath];
+  global.Map = undefined;
+  global.TextDecoder = undefined;
+  try {
+    var FallbackGenerator =
+      require('../lib/source-map-generator').SourceMapGenerator;
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      file: 'bundle.js',
+      sourceRoot: 'src',
+      sources: ['a.js', 'b.js'],
+      names: ['x'],
+      mappings: 'AAAAA,CCAA,CDAA',
+    });
+    var copied = FallbackGenerator.fromSourceMap(consumer);
+    assert.strictEqual(copied.toString(), JSON.stringify(copied.toJSON()));
+
+    var outer = new FallbackGenerator({ file: 'out.js', sourceRoot: 'src' });
+    outer.addMapping({
+      generated: { line: 1, column: 0 },
+      original: { line: 1, column: 0 },
+      source: 'bundle.js',
+    });
+    outer.addMapping({
+      generated: { line: 1, column: 4 },
+      original: { line: 1, column: 1 },
+      source: 'bundle.js',
+    });
+    outer.applySourceMap(consumer, 'src/bundle.js', 'maps');
+    assert.strictEqual(outer.toString(), JSON.stringify(outer.toJSON()));
+  } finally {
+    global.Map = savedMap;
+    global.TextDecoder = savedTextDecoder;
+    require.cache[arraySetPath] = savedArraySet;
+    require.cache[mappingListPath] = savedMappingList;
+    require.cache[genPath] = savedGen;
+  }
+});
+
+test('chunked MappingList handles duplicates and sorting across chunk boundaries', () => {
+  var gen = new SourceMapGenerator({ file: 'chunked.js' });
+  var objGen = new SourceMapGenerator({ file: 'chunked.js' });
+  objGen._mappings._materialize();
+
+  // Fill chunk 0 (256 entries): indices 0..255, then place an exact duplicate
+  // at index 256 (start of chunk 1) and a same-column non-duplicate at index 257.
+  for (var i = 0; i < 256; i++) {
+    var m = {
+      generated: { line: 1, column: i },
+      original: { line: 1, column: i },
+      source: 'a.js',
+      name: 'tok',
+    };
+    gen.addMapping(m);
+    objGen.addMapping(m);
+  }
+  var dupAtBoundary = {
+    generated: { line: 1, column: 255 },
+    original: { line: 1, column: 255 },
+    source: 'a.js',
+    name: 'tok',
+  };
+  var nonDupAtBoundary = {
+    generated: { line: 1, column: 255 },
+    original: { line: 2, column: 0 },
+    source: 'b.js',
+    name: 'tok2',
+  };
+  gen.addMapping(dupAtBoundary);
+  objGen.addMapping(dupAtBoundary);
+  gen.addMapping(nonDupAtBoundary);
+  objGen.addMapping(nonDupAtBoundary);
+
+  assert.strictEqual(gen._mappings._chunks.length, 2);
+  assert.strictEqual(gen.toString(), objGen.toString());
+
+  // Unsorted mappings spanning all three chunk tiers (256 + 2048 + 8192 > 11000).
+  var unsortedCol = new SourceMapGenerator({ file: 'unsorted-chunks.js' });
+  var unsortedObj = new SourceMapGenerator({ file: 'unsorted-chunks.js' });
+  unsortedObj._mappings._materialize();
+  for (var k = 11000; k >= 1; k--) {
+    var item = {
+      generated: { line: (k % 17) + 1, column: k % 131 },
+      original: { line: (k % 29) + 1, column: k % 97 },
+      source: k % 2 === 0 ? 'z.js' : 'a.js',
+      name: k % 3 === 0 ? 'nA' : null,
+    };
+    unsortedCol.addMapping(item);
+    unsortedObj.addMapping(item);
+  }
+  assert.strictEqual(unsortedCol._mappings._objectMode, false);
+  assert.ok(unsortedCol._mappings._chunks.length >= 4);
+  assert.strictEqual(unsortedCol.toString(), unsortedObj.toString());
+
+  // Empty generator applySourceMap keeps columnar mode intact.
+  var emptyOuter = new SourceMapGenerator({ file: 'empty.js' });
+  emptyOuter.applySourceMap(
+    new SourceMapConsumer({
+      version: 3,
+      file: 'inner.js',
+      sources: ['x.js'],
+      names: [],
+      mappings: 'AAAA',
+    }),
+    'inner.js'
+  );
+  assert.strictEqual(emptyOuter._mappings._objectMode, false);
+  assert.strictEqual(emptyOuter.toJSON().mappings, '');
+});

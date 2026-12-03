@@ -177,3 +177,57 @@ test('.fromArray() with duplicates answers every query like add() would', () => 
   assert.strictEqual(set.constructor, ArraySet);
   assert.throws(() => ArraySet.fromArray(null, true), TypeError);
 });
+
+test('._intern() and ._getIndex() on ArraySet and LazyArraySet', () => {
+  var set = new ArraySet();
+  assert.strictEqual(set._getIndex('a'), -1);
+  assert.strictEqual(set._intern('a'), 0);
+  assert.strictEqual(set._intern('b'), 1);
+  assert.strictEqual(set._intern('a'), 0);
+  assert.strictEqual(set._getIndex('a'), 0);
+  assert.strictEqual(set._getIndex('b'), 1);
+  assert.strictEqual(set._getIndex('missing'), -1);
+
+  var lazy1 = ArraySet.fromArray(['x', 'y', 'x'], true);
+  assert.strictEqual(lazy1._getIndex('y'), 1);
+  assert.strictEqual(lazy1._getIndex('z'), -1);
+
+  var lazy2 = ArraySet.fromArray(['x', 'y', 'x'], true);
+  assert.strictEqual(lazy2._intern('x'), 0);
+  assert.strictEqual(lazy2._intern('z'), 3);
+  assert.deepStrictEqual(lazy2.toArray(), ['x', 'y', 'x', 'z']);
+});
+
+test('ArraySet fallback when global Map is unavailable', () => {
+  var savedMap = global.Map;
+  var resolved = require.resolve('../lib/array-set');
+  var savedModule = require.cache[resolved];
+  delete require.cache[resolved];
+  global.Map = undefined;
+  try {
+    var FallbackArraySet = require('../lib/array-set').ArraySet;
+    var set = new FallbackArraySet();
+    assert.strictEqual(set.size(), 0);
+    assert.strictEqual(set.has('__proto__'), false);
+    assert.strictEqual(set._getIndex('__proto__'), -1);
+    set.add('__proto__');
+    set.add('__proto__');
+    assert.strictEqual(set.has('__proto__'), true);
+    assert.strictEqual(set.indexOf('__proto__'), 0);
+    assert.strictEqual(set._getIndex('__proto__'), 0);
+    set.add('__proto__', true);
+    assert.strictEqual(set.size(), 1);
+    assert.strictEqual(set.toArray().length, 2);
+    assert.strictEqual(set._intern('__proto__'), 0);
+    assert.strictEqual(set._intern('other'), 2);
+    assert.strictEqual(set.indexOf('other'), 2);
+    assert.throws(() => set.indexOf('nope'), /"nope" is not in the set/);
+
+    var fromArr = FallbackArraySet.fromArray(['a', 'b', 'a'], true);
+    assert.strictEqual(fromArr.size(), 2);
+    assert.deepStrictEqual(fromArr.toArray(), ['a', 'b', 'a']);
+  } finally {
+    global.Map = savedMap;
+    require.cache[resolved] = savedModule;
+  }
+});
