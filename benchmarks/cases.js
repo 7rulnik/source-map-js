@@ -24,6 +24,7 @@ const {
   hasSource,
   pickOriginalLines,
   addMappingArgs,
+  buildIndexedMap,
 } = require('./helpers');
 
 const QUERIES = 10000;
@@ -53,6 +54,17 @@ function lookups(lookup, queries) {
 function parsedConsumer(lib, fixture) {
   const smc = new lib.SourceMapConsumer(fixture.map);
   smc.originalPositionFor({ line: 1, column: 0 });
+  return smc;
+}
+
+function parsedIndexedConsumer(lib, indexedMap) {
+  const smc = new lib.SourceMapConsumer(indexedMap);
+  for (const s of indexedMap.sections) {
+    smc.originalPositionFor({
+      line: s.offset.line + 1,
+      column: s.offset.column,
+    });
+  }
   return smc;
 }
 
@@ -370,6 +382,72 @@ const CASES = [
           return hashString(0, apply().toString());
         },
       };
+    },
+  },
+  {
+    name: 'indexed-each',
+    description:
+      'new SourceMapConsumer(indexedMap) + eachMapping() in generated order',
+    setup(lib, fixture) {
+      const { SourceMapConsumer } = lib;
+      const indexedMap = buildIndexedMap(fixture);
+      return {
+        run() {
+          const smc = new SourceMapConsumer(indexedMap);
+          let h = 0;
+          smc.eachMapping((m) => {
+            h = mixMapping(h, m, false);
+          });
+          return h;
+        },
+        checksum: () => parsedMappingsChecksum(lib, indexedMap),
+      };
+    },
+  },
+  {
+    name: 'indexed-opf-random',
+    description: `originalPositionFor() × ${QUERIES} random positions on an IndexedSourceMapConsumer`,
+    setup(lib, fixture) {
+      const indexedMap = buildIndexedMap(fixture);
+      const smc = parsedIndexedConsumer(lib, indexedMap);
+      const queries = pickSegments(fixture.lines, QUERIES, random(1)).map(
+        ([line, s]) => ({ line: line + 1, column: s[0] })
+      );
+      return lookups((q) => smc.originalPositionFor(q), queries);
+    },
+  },
+  {
+    name: 'indexed-opf-ascending',
+    description: `originalPositionFor() × ${QUERIES} ascending positions on an IndexedSourceMapConsumer`,
+    setup(lib, fixture) {
+      const indexedMap = buildIndexedMap(fixture);
+      const smc = parsedIndexedConsumer(lib, indexedMap);
+      const queries = pickSegments(fixture.lines, QUERIES).map(([line, s]) => ({
+        line: line + 1,
+        column: s[0],
+      }));
+      return lookups((q) => smc.originalPositionFor(q), queries);
+    },
+  },
+  {
+    name: 'indexed-gpf-random',
+    description: `generatedPositionFor() × ${QUERIES} random original positions on an IndexedSourceMapConsumer`,
+    setup(lib, fixture) {
+      const indexedMap = buildIndexedMap(fixture);
+      const smc = new lib.SourceMapConsumer(indexedMap);
+      const { sources } = fixture.map;
+      const queries = pickSegments(
+        fixture.lines,
+        QUERIES,
+        random(2),
+        hasSource
+      ).map(([, s]) => ({
+        source: sources[s[1]],
+        line: s[2] + 1,
+        column: s[3],
+      }));
+      if (queries.length > 0) smc.generatedPositionFor(queries[0]);
+      return lookups((q) => smc.generatedPositionFor(q), queries);
     },
   },
 ];
