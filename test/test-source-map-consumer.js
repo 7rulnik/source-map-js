@@ -3425,9 +3425,18 @@ test('SourceMapConsumer.fromSourceMap accepts a generator without ignoreList sup
 test('the original-order index is built only when a reverse lookup needs it', () => {
   var consumer = new SourceMapConsumer(util.testMap);
   consumer.originalPositionFor({ line: 1, column: 0 });
+  assert.strictEqual(consumer.__generatedMappings, null);
   assert.strictEqual(consumer.__originalMappings, null);
+  assert.strictEqual(consumer._state.origBuilt, false);
+  assert.strictEqual(consumer._state.origSlab, null);
 
   consumer.generatedPositionFor({ source: 'one.js', line: 1, column: 0 });
+  assert.strictEqual(consumer.__generatedMappings, null);
+  assert.strictEqual(consumer.__originalMappings, null);
+  assert.strictEqual(consumer._state.origBuilt, true);
+  assert.ok(consumer._state.origSlab instanceof Int32Array);
+
+  assert.ok(Array.isArray(consumer._originalMappings));
   assert.ok(Array.isArray(consumer.__originalMappings));
   assert.ok(
     consumer._generatedMappings.indexOf(consumer._originalMappings[0]) >= 0
@@ -4137,4 +4146,1027 @@ test('the per-line index is skipped when the last line is far past the mappings 
   var oneLine = new SourceMapConsumer(util.testMap);
   oneLine.originalPositionFor({ line: 1, column: 0 });
   assert.strictEqual(oneLine._lineStarts, false);
+});
+
+test('columnar consumer queries do not materialize Mapping objects until getters are read', () => {
+  var consumer = new SourceMapConsumer(util.testMapWithSourcesContent);
+  assert.strictEqual(consumer.__generatedMappings, null);
+  assert.strictEqual(consumer.__originalMappings, null);
+
+  var GLB = SourceMapConsumer.GREATEST_LOWER_BOUND;
+  var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+
+  var fwdGlb = consumer.originalPositionFor({ line: 1, column: 10, bias: GLB });
+  var fwdLub = consumer.originalPositionFor({ line: 1, column: 10, bias: LUB });
+  assert.ok(fwdGlb.source !== null);
+  assert.ok(fwdLub.source !== null);
+  assert.strictEqual(consumer.__generatedMappings, null);
+  assert.strictEqual(consumer.__originalMappings, null);
+
+  var revGlb = consumer.generatedPositionFor({
+    source: '/the/root/one.js',
+    line: 1,
+    column: 5,
+    bias: GLB,
+  });
+  var revLub = consumer.generatedPositionFor({
+    source: '/the/root/one.js',
+    line: 1,
+    column: 5,
+    bias: LUB,
+  });
+  assert.strictEqual(revGlb.line, 1);
+  assert.strictEqual(revLub.line, 1);
+
+  var allLine = consumer.allGeneratedPositionsFor({
+    source: '/the/root/one.js',
+    line: 2,
+  });
+  var allCol = consumer.allGeneratedPositionsFor({
+    source: '/the/root/one.js',
+    line: 2,
+    column: 8,
+  });
+  assert.ok(allLine.length >= allCol.length && allCol.length > 0);
+
+  var genIter = [];
+  consumer.eachMapping(function (m) {
+    genIter.push(m);
+  });
+  var origIter = [];
+  consumer.eachMapping(
+    function (m) {
+      origIter.push(m);
+    },
+    null,
+    SourceMapConsumer.ORIGINAL_ORDER
+  );
+  assert.strictEqual(genIter.length, origIter.length);
+  assert.ok(genIter.length > 0);
+
+  consumer.computeColumnSpans();
+  var revWithSpan = consumer.generatedPositionFor({
+    source: '/the/root/one.js',
+    line: 1,
+    column: 1,
+  });
+  assert.strictEqual(typeof revWithSpan.lastColumn, 'number');
+
+  var cloned = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  util.assertEqualMaps(assert, cloned, util.testMapWithSourcesContent);
+
+  // Still zero Mapping objects materialized on the consumer!
+  assert.strictEqual(consumer.__generatedMappings, null);
+  assert.strictEqual(consumer.__originalMappings, null);
+
+  // Accessing _generatedMappings and _originalMappings lazily materializes
+  // Mapping objects including lastGeneratedColumn spans.
+  var genObjs = consumer._generatedMappings;
+  var origObjs = consumer._originalMappings;
+  assert.strictEqual(genObjs.length, genIter.length);
+  assert.strictEqual(origObjs.length, origIter.length);
+  assert.strictEqual(genObjs[genObjs.length - 1].lastGeneratedColumn, Infinity);
+  for (var i = 0; i < origObjs.length; i++) {
+    assert.ok(genObjs.indexOf(origObjs[i]) >= 0);
+  }
+});
+
+test('computeColumnSpans handles duplicate column 0 and materialization before or after', () => {
+  // Two mappings at generated column 0 on line 1, then column 4 on line 1.
+  // First mapping's lastGeneratedColumn is 0 - 1 = -1 (NOT Infinity!).
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,AACA,IACA',
+  };
+
+  var c1 = new SourceMapConsumer(map);
+  c1.computeColumnSpans();
+  var all1 = c1.allGeneratedPositionsFor({ source: 'a.js', line: 1 });
+  assert.strictEqual(all1[0].lastColumn, -1);
+  var all2 = c1.allGeneratedPositionsFor({ source: 'a.js', line: 2 });
+  assert.strictEqual(all2[0].lastColumn, 3);
+  var all3 = c1.allGeneratedPositionsFor({ source: 'a.js', line: 3 });
+  assert.strictEqual(all3[0].lastColumn, Infinity);
+
+  // Materialize first, then computeColumnSpans.
+  var c2 = new SourceMapConsumer(map);
+  var gen2 = c2._generatedMappings;
+  var orig2 = c2._originalMappings;
+  assert.strictEqual('lastGeneratedColumn' in gen2[0], false);
+  c2.computeColumnSpans();
+  assert.strictEqual(gen2[0].lastGeneratedColumn, -1);
+  assert.strictEqual(gen2[1].lastGeneratedColumn, 3);
+  assert.strictEqual(gen2[2].lastGeneratedColumn, Infinity);
+  assert.strictEqual(orig2[0].lastGeneratedColumn, -1);
+  assert.strictEqual(orig2[2].lastGeneratedColumn, Infinity);
+});
+
+test('sources with 0 mappings between mapped sources return empty/null in GLB and LUB', () => {
+  var map = {
+    version: 3,
+    sources: [
+      'leading-empty.js',
+      'first.js',
+      'middle-empty.js',
+      'last.js',
+      'trailing-empty.js',
+    ],
+    names: [],
+    // Line 1 col 0 -> first.js (index 1) 2:4; col 5 -> last.js (index 3, delta +2 = 'E') 3:2.
+    mappings: 'ACCI,KECE',
+  };
+  var consumer = new SourceMapConsumer(map);
+  var GLB = SourceMapConsumer.GREATEST_LOWER_BOUND;
+  var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+  var nothing = { line: null, column: null, lastColumn: null };
+
+  for (var warm = 0; warm < 20; warm++) {
+    ['leading-empty.js', 'middle-empty.js', 'trailing-empty.js'].forEach(
+      function (emptySource) {
+        [GLB, LUB].forEach(function (bias) {
+          assert.deepStrictEqual(
+            consumer.generatedPositionFor({
+              source: emptySource,
+              line: 1,
+              column: 0,
+              bias: bias,
+            }),
+            nothing
+          );
+          assert.deepStrictEqual(
+            consumer.generatedPositionFor({
+              source: emptySource,
+              line: 100,
+              column: 50,
+              bias: bias,
+            }),
+            nothing
+          );
+        });
+        assert.deepStrictEqual(
+          consumer.allGeneratedPositionsFor({ source: emptySource, line: 1 }),
+          []
+        );
+        assert.deepStrictEqual(
+          consumer.allGeneratedPositionsFor({
+            source: emptySource,
+            line: 1,
+            column: 0,
+          }),
+          []
+        );
+      }
+    );
+  }
+
+  // Argument validation still throws on empty sources.
+  assert.throws(
+    () =>
+      consumer.generatedPositionFor({
+        source: 'middle-empty.js',
+        line: 0,
+        column: 0,
+      }),
+    TypeError
+  );
+  assert.throws(
+    () =>
+      consumer.allGeneratedPositionsFor({
+        source: 'middle-empty.js',
+        line: 0,
+      }),
+    TypeError
+  );
+
+  // Adjacent mapped sources do not bleed across boundaries.
+  assert.deepStrictEqual(
+    consumer.generatedPositionFor({
+      source: 'first.js',
+      line: 1,
+      column: 0,
+      bias: GLB,
+    }),
+    nothing
+  );
+  assert.deepStrictEqual(
+    consumer.generatedPositionFor({
+      source: 'first.js',
+      line: 1,
+      column: 0,
+      bias: LUB,
+    }),
+    { line: 1, column: 0, lastColumn: null }
+  );
+  assert.deepStrictEqual(
+    consumer.generatedPositionFor({
+      source: 'first.js',
+      line: 10,
+      column: 0,
+      bias: LUB,
+    }),
+    nothing
+  );
+  assert.deepStrictEqual(
+    consumer.generatedPositionFor({
+      source: 'last.js',
+      line: 1,
+      column: 0,
+      bias: GLB,
+    }),
+    nothing
+  );
+  assert.deepStrictEqual(
+    consumer.allGeneratedPositionsFor({ source: 'first.js', line: 10 }),
+    []
+  );
+});
+
+test('frozen, sealed, and non-extensible consumers work before and after first lookup', () => {
+  var mappings = 'AAAA';
+  for (var i = 1; i < 30; i++) {
+    mappings += i % 2 ? ';ACAA' : ';ADCA';
+  }
+  var rawMap = {
+    version: 3,
+    sourceRoot: 'http://x/src/',
+    sources: ['one.js', 'two.js'],
+    sourcesContent: ['ONE', null],
+    names: ['fn'],
+    mappings: mappings,
+  };
+
+  function exercise(c) {
+    var out = [];
+    out.push(c.sourceContentFor('http://x/src/one.js', true));
+    for (var line = 1; line <= 30; line += 5) {
+      out.push(c.originalPositionFor({ line: line, column: 0 }));
+    }
+    for (var n = 0; n < 20; n++) {
+      out.push(
+        c.generatedPositionFor({
+          source: 'http://x/src/one.js',
+          line: 1 + (n % 10),
+          column: 0,
+        })
+      );
+    }
+    out.push(
+      c.allGeneratedPositionsFor({
+        source: 'http://x/src/two.js',
+        line: 1,
+      })
+    );
+    var iterOrig = [];
+    c.eachMapping(
+      function (m) {
+        iterOrig.push([m.source, m.originalLine, m.generatedLine]);
+      },
+      null,
+      SourceMapConsumer.ORIGINAL_ORDER
+    );
+    c.computeColumnSpans();
+    out.push(
+      c.generatedPositionFor({
+        source: 'http://x/src/one.js',
+        line: 1,
+        column: 0,
+      })
+    );
+    out.push(
+      iterOrig.length,
+      c._generatedMappings.length,
+      c._originalMappings.length
+    );
+    out.push(SourceMapGenerator.fromSourceMap(c).toString());
+    return out;
+  }
+
+  var baseline = exercise(new SourceMapConsumer(rawMap));
+
+  [Object.freeze, Object.seal, Object.preventExtensions].forEach(
+    function (lock) {
+      // 1. Locked immediately before any lookup.
+      var cold = new SourceMapConsumer(rawMap);
+      lock(cold);
+      assert.deepStrictEqual(exercise(cold), baseline);
+
+      // 2. Locked after forward lookup.
+      var afterFwd = new SourceMapConsumer(rawMap);
+      afterFwd.originalPositionFor({ line: 1, column: 0 });
+      lock(afterFwd);
+      assert.deepStrictEqual(exercise(afterFwd), baseline);
+
+      // 3. Locked after reverse lookup.
+      var afterRev = new SourceMapConsumer(rawMap);
+      afterRev.generatedPositionFor({
+        source: 'http://x/src/one.js',
+        line: 1,
+        column: 0,
+      });
+      lock(afterRev);
+      assert.deepStrictEqual(exercise(afterRev), baseline);
+
+      // 4. Consumer created via SourceMapConsumer.fromSourceMap and locked cold.
+      var fromGen = SourceMapConsumer.fromSourceMap(
+        SourceMapGenerator.fromSourceMap(new SourceMapConsumer(rawMap))
+      );
+      lock(fromGen);
+      assert.deepStrictEqual(exercise(fromGen), baseline);
+    }
+  );
+});
+
+test('sortGeneratedColumns matches strcmp null ordering for unmapped segments and null names', () => {
+  // All segments on line 1 at the same generated column (col 2), testing:
+  // - mapped with name vs mapped without name (null sorts AFTER name index 0)
+  // - mapped vs unmapped (source null sorts AFTER source index 0 and 1)
+  // - unmapped with name vs unmapped without name
+  var segMappedNoName = 'EAAA'; // col +2, src 0, line 0, col 0
+  var segMappedWithName = 'AAAAA'; // col +0, src +0, line +0, col +0, name 0
+  var segUnmappedNoName = 'A'; // col +0 (unmapped)
+  var segUnmappedWithName = 'AADAA'; // col +0, src +0, line -1 (unmapped!), col +0, name +0
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: ['n0'],
+    mappings: [
+      segUnmappedNoName.replace('A', 'E'), // col 2, unmapped, name null
+      segUnmappedWithName, // col 2, unmapped (line -1), name 'n0'
+      'AACA', // Undo line -1 -> line 0, col 2, mapped src 0, name null
+      segMappedWithName, // col 2, mapped src 0, name 'n0'
+    ].join(','),
+  });
+
+  var rows = [];
+  consumer.eachMapping(function (m) {
+    rows.push([m.generatedColumn, m.source, m.originalLine, m.name]);
+  });
+  assert.deepStrictEqual(rows, [
+    [2, 'a.js', 1, 'n0'],
+    [2, 'a.js', 1, null],
+    [2, null, null, 'n0'],
+    [2, null, null, null],
+  ]);
+});
+
+test('custom __generatedMappings and overridden _parseMappings fall back to object lookups', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: ['x'],
+    mappings: 'AAAAA',
+  });
+  consumer.__generatedMappings = [
+    {
+      generatedLine: 2,
+      generatedColumn: 4,
+      source: 0,
+      originalLine: 10,
+      originalColumn: 3,
+      name: 0,
+    },
+  ];
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 2, column: 4 }), {
+    source: 'a.js',
+    line: 10,
+    column: 3,
+    name: 'x',
+  });
+  assert.deepStrictEqual(
+    consumer.generatedPositionFor({ source: 'a.js', line: 10, column: 3 }),
+    { line: 2, column: 4, lastColumn: null }
+  );
+  assert.deepStrictEqual(
+    consumer.allGeneratedPositionsFor({ source: 'a.js', line: 10 }),
+    [{ line: 2, column: 4, lastColumn: null }]
+  );
+});
+
+test('consumer works without a global Map at module load time', () => {
+  var path = require('node:path');
+  var libDir = path.join(__dirname, '..', 'lib') + path.sep;
+  function clearLibCache() {
+    Object.keys(require.cache).forEach(function (file) {
+      if (file.indexOf(libDir) === 0) {
+        delete require.cache[file];
+      }
+    });
+  }
+  var RealMap = global.Map;
+  clearLibCache();
+  global.Map = undefined;
+  try {
+    var NoMapConsumer = require('../lib/source-map-consumer').SourceMapConsumer;
+    var NoMapGenerator =
+      require('../lib/source-map-generator').SourceMapGenerator;
+    var map = {
+      version: 3,
+      sourceRoot: 'http://x/src/',
+      sources: ['a.js', 'b.js'],
+      sourcesContent: ['A', null],
+      names: ['n'],
+      mappings: 'AAAAA,CCACA;AACA,EDAAA;ACCA',
+    };
+    var consumer = new NoMapConsumer(map);
+    assert.strictEqual(consumer.sourceContentFor('http://x/src/a.js'), 'A');
+    assert.strictEqual(
+      consumer.generatedPositionFor({
+        source: 'http://x/src/a.js',
+        line: 1,
+        column: 0,
+      }).line,
+      1
+    );
+    var gen = NoMapGenerator.fromSourceMap(consumer);
+    var outer = new NoMapGenerator({
+      file: 'out.js',
+      sourceRoot: 'http://x/app/',
+    });
+    outer.addMapping({
+      generated: { line: 1, column: 0 },
+      original: { line: 1, column: 0 },
+      source: 'mid.js',
+    });
+    outer.applySourceMap(consumer, 'mid.js', 'http://x/app/maps');
+    assert.ok(gen.toString().length > 0);
+    assert.ok(outer.toString().length > 0);
+  } finally {
+    global.Map = RealMap;
+    clearLibCache();
+  }
+});
+
+test('mid-stream 32-bit overflow seamlessly transitions from columnar prefix to Mapping objects', () => {
+  var max = Math.pow(2, 31) - 1;
+  // Line 1: unsorted normal segments (col 8 then col 2), then line 2: overflow
+  // originalLine = 2^31 (stored as 0-based 2^31 - 1), then col 1 back to normal.
+  var seg1 =
+    base64VLQ.encode(8) +
+    base64VLQ.encode(0) +
+    base64VLQ.encode(2) +
+    base64VLQ.encode(0);
+  var seg2 =
+    base64VLQ.encode(-6) +
+    base64VLQ.encode(0) +
+    base64VLQ.encode(-2) +
+    base64VLQ.encode(0);
+  var seg3 =
+    base64VLQ.encode(0) +
+    base64VLQ.encode(0) +
+    base64VLQ.encode(max) +
+    base64VLQ.encode(0);
+  var seg4 =
+    base64VLQ.encode(5) +
+    base64VLQ.encode(0) +
+    base64VLQ.encode(-max + 1) +
+    base64VLQ.encode(3) +
+    base64VLQ.encode(0);
+
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: ['sym'],
+    mappings: seg1 + ',' + seg2 + ';' + seg3 + ',' + seg4,
+  });
+  Object.freeze(consumer);
+
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 2 }), {
+    source: 'a.js',
+    line: 1,
+    column: 0,
+    name: null,
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 8 }), {
+    source: 'a.js',
+    line: 3,
+    column: 0,
+    name: null,
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 2, column: 0 }), {
+    source: 'a.js',
+    line: max + 1,
+    column: 0,
+    name: null,
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 2, column: 5 }), {
+    source: 'a.js',
+    line: 2,
+    column: 3,
+    name: 'sym',
+  });
+  assert.deepStrictEqual(
+    consumer.generatedPositionFor({
+      source: 'a.js',
+      line: max + 1,
+      column: 0,
+    }),
+    { line: 2, column: 0, lastColumn: null }
+  );
+});
+
+test('eachMapping validates order and callback even on empty maps', () => {
+  var empty = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: '',
+  });
+  assert.throws(() => empty.eachMapping(null, null, 999), {
+    name: 'Error',
+    message: 'Unknown order of iteration.',
+  });
+  assert.throws(() => empty.eachMapping(null), TypeError);
+  empty.eachMapping(function () {});
+  assert.throws(() => empty.eachMapping(null), TypeError);
+  assert.deepStrictEqual(empty.originalPositionFor({ line: 1, column: 0 }), {
+    source: null,
+    line: null,
+    column: null,
+    name: null,
+  });
+
+  var unmappedOnly = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'A',
+  });
+  assert.deepStrictEqual(
+    unmappedOnly.generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
+    { line: null, column: null, lastColumn: null }
+  );
+});
+
+function encodeRawLines(lines) {
+  var prevSrc = 0;
+  var prevOrigLine = 0;
+  var prevOrigCol = 0;
+  var prevName = 0;
+  var encodedLines = [];
+
+  for (var l = 0; l < lines.length; l++) {
+    var segs = lines[l];
+    var prevGenCol = 0;
+    var parts = [];
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      var chunk = base64VLQ.encode(s[0] - prevGenCol);
+      prevGenCol = s[0];
+      if (s.length > 1 && s[1] !== null) {
+        chunk += base64VLQ.encode(s[1] - prevSrc);
+        prevSrc = s[1];
+        var ol0 = s[2] - 1;
+        chunk += base64VLQ.encode(ol0 - prevOrigLine);
+        prevOrigLine = ol0;
+        chunk += base64VLQ.encode(s[3] - prevOrigCol);
+        prevOrigCol = s[3];
+        if (s.length > 4 && s[4] !== null) {
+          chunk += base64VLQ.encode(s[4] - prevName);
+          prevName = s[4];
+        }
+      }
+      parts.push(chunk);
+    }
+    encodedLines.push(parts.join(','));
+  }
+  return encodedLines.join(';');
+}
+
+test('sortGeneratedColumns sorts large single-line buckets and all tie-breakers', () => {
+  // n === 2 tie-breakers on origLine, origCol, and name at identical genCol + source.
+  [
+    [
+      [4, 0, 5, 0, null],
+      [4, 0, 2, 0, null],
+    ],
+    [
+      [4, 0, 2, 8, null],
+      [4, 0, 2, 3, null],
+    ],
+    [
+      [4, 0, 2, 3, null],
+      [4, 0, 2, 3, 0],
+    ],
+  ].forEach(function (pair) {
+    var twoSeg = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: ['n0'],
+      mappings: encodeRawLines([pair]),
+    });
+    var seen = [];
+    twoSeg.eachMapping(function (m) {
+      seen.push([m.originalLine, m.originalColumn, m.name]);
+    });
+    assert.strictEqual(seen.length, 2);
+    assert.strictEqual(seen[0][0] <= seen[1][0], true);
+  });
+
+  // n >= 60 unsorted segments on one generated line with heavy duplicate-column
+  // clusters exercising left/right Hoare partition pushes, stack pops, and
+  // source/origLine/origCol/name tie-breakers.
+  var line = [];
+  for (var k = 0; k < 30; k++) {
+    var col = k < 18 ? 10 : (k * 7) % 15;
+    var src = k % 5 === 0 ? null : k % 2;
+    var ol = src === null ? null : 1 + ((29 - k) % 4);
+    var oc = src === null ? null : (31 - k) % 3;
+    var nm = src === null ? null : k % 3 === 0 ? null : k % 2;
+    line.push([col, src, ol, oc, nm]);
+  }
+  for (var m = 29; m >= 0; m--) {
+    line.push([m % 6 === 0 ? 10 : m, 0, 1 + (m % 3), m % 4, m % 2 ? 0 : null]);
+  }
+
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js', 'b.js'],
+    names: ['n0', 'n1'],
+    mappings: encodeRawLines([line]),
+  });
+
+  var gen = [];
+  consumer.eachMapping(function (item) {
+    gen.push(item);
+  });
+  assert.strictEqual(gen.length, line.length);
+  for (var i = 1; i < gen.length; i++) {
+    var prev = gen[i - 1];
+    var cur = gen[i];
+    assert.strictEqual(prev.generatedColumn <= cur.generatedColumn, true);
+    if (prev.generatedColumn === cur.generatedColumn) {
+      if (prev.source !== cur.source) {
+        assert.strictEqual(prev.source !== null, true);
+      } else if (prev.source !== null) {
+        assert.strictEqual(prev.originalLine <= cur.originalLine, true);
+      }
+    }
+  }
+});
+
+test('sortOriginalBucket sorts large per-source buckets with all tie-breakers and unmapped trimming', () => {
+  // Small bucket (< 20) tie-breaking on name when origLine, origCol, genCol, genLine all match.
+  var smallTie = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: ['n0', 'n1'],
+    mappings: encodeRawLines([
+      [
+        [2, 0, 3, 4, null],
+        [2, 0, 3, 4, 1],
+        [2, 0, 3, 4, 0],
+      ],
+    ]),
+  });
+  var smallNames = [];
+  smallTie.eachMapping(
+    function (m) {
+      smallNames.push(m.name);
+    },
+    null,
+    SourceMapConsumer.ORIGINAL_ORDER
+  );
+  assert.deepStrictEqual(smallNames, ['n0', 'n1', null]);
+
+  // Large 1-source bucket (>= 70 unsorted mappings) with duplicate origLine,
+  // origCol, genCol, genLine, and null/non-null names, plus unmapped segments.
+  var lines = [];
+  for (var l = 0; l < 12; l++) {
+    var row = [];
+    for (var c = 0; c < 7; c++) {
+      var idx = l * 7 + c;
+      var origLine = idx < 24 ? 5 : 1 + ((73 - idx * 5) % 11);
+      var origCol = idx < 18 ? 3 : (idx * 3) % 5;
+      var genCol = idx < 10 ? 4 : c * 2;
+      var nm = idx % 3 === 0 ? null : idx % 2;
+      row.push([genCol, 0, origLine, origCol, nm]);
+    }
+    row.push([20, null]);
+    lines.push(row);
+  }
+  // Duplicate exact positions on the same generated line to exercise genLine === 0 -> name tie-break in quicksort.
+  lines[0].push([4, 0, 5, 3, null], [4, 0, 5, 3, 1], [4, 0, 5, 3, 0]);
+
+  var single = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: ['n0', 'n1'],
+    mappings: encodeRawLines(lines),
+  });
+  var origIter = [];
+  single.eachMapping(
+    function (m) {
+      origIter.push([
+        m.originalLine,
+        m.originalColumn,
+        m.generatedColumn,
+        m.generatedLine,
+        m.name,
+      ]);
+    },
+    null,
+    SourceMapConsumer.ORIGINAL_ORDER
+  );
+  var materializedOrig = single._originalMappings.map(function (m) {
+    return [
+      m.originalLine,
+      m.originalColumn,
+      m.generatedColumn,
+      m.generatedLine,
+      m.name === null ? null : ['n0', 'n1'][m.name],
+    ];
+  });
+  assert.deepStrictEqual(origIter, materializedOrig);
+
+  // 24 mappings all at origLine 1, origCol 0 on the same generated line to
+  // exercise compareOrigIndices median-of-3 tie-breaks on genCol/genLine/name.
+  var tieRow = [];
+  for (var t = 0; t < 24; t++) {
+    tieRow.push([t < 12 ? 0 : 24 - t, 0, 1, 0, t % 3 === 0 ? null : t % 2]);
+  }
+  var tieConsumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: ['n0', 'n1'],
+    mappings: encodeRawLines([tieRow]),
+  });
+  assert.strictEqual(tieConsumer._originalMappings.length, 24);
+
+  // 1-source map with > 1024 unmapped segments to exercise origOrder.slice() trimming.
+  var unmappedRow = [[0, 0, 1, 0, null]];
+  for (var u = 0; u < 1030; u++) {
+    unmappedRow.push([u + 1, null]);
+  }
+  var mostlyUnmapped = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: encodeRawLines([unmappedRow]),
+  });
+  assert.deepStrictEqual(
+    mostlyUnmapped.generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
+    { line: 1, column: 0, lastColumn: null }
+  );
+});
+
+test('searchGeneratedLineAndCol, non-compact lineBounds, and column spans with explicit column', () => {
+  var farLine = encodeRawLines([
+    [
+      [2, 0, 1, 0, null],
+      [5, 0, 1, 2, null],
+      [5, 0, 1, 9, null],
+      [10, 0, 2, 0, null],
+      [20, 0, 3, 0, null],
+      [30, 0, 4, 0, null],
+    ],
+  ]);
+  var far = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: ';'.repeat(2000) + farLine,
+  });
+  var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+  // Ascending GLB queries on line 2001 hit lastFoundIndex gallop (both early break and end-of-array).
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 2 }).line,
+    1
+  );
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 4 }).line,
+    1
+  );
+  // Duplicate column 5 rewinds to the first mapping (col 2, not col 9).
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 5 }).column,
+    2
+  );
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 12 }).line,
+    2
+  );
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 35 }).line,
+    4
+  );
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 0 }).source,
+    null
+  );
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 0, bias: LUB }).line,
+    1
+  );
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 15, bias: LUB }).line,
+    3
+  );
+  assert.strictEqual(
+    far.originalPositionFor({ line: 2001, column: 35, bias: LUB }).source,
+    null
+  );
+
+  // lastLine > 256 with > N/2 mappings on line 1 drops lineBounds as well.
+  var heavyLine1 = [];
+  for (var c = 0; c < 300; c++) {
+    heavyLine1.push([c, 0, 1, c, null]);
+  }
+  var lines300 = [heavyLine1];
+  for (var gap = 1; gap < 299; gap++) lines300.push([]);
+  lines300.push([[0, 0, 2, 0, null]]);
+  var nonCompact = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: encodeRawLines(lines300),
+  });
+  assert.strictEqual(
+    nonCompact.originalPositionFor({ line: 300, column: 0 }).line,
+    2
+  );
+  assert.strictEqual(nonCompact._lineStarts, false);
+
+  // computeColumnSpans + allGeneratedPositionsFor with explicit column.
+  var spanConsumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,AACA,IADA',
+  });
+  spanConsumer.computeColumnSpans();
+  assert.deepStrictEqual(
+    spanConsumer.allGeneratedPositionsFor({
+      source: 'a.js',
+      line: 1,
+      column: 0,
+    }),
+    [
+      { line: 1, column: 0, lastColumn: -1 },
+      { line: 1, column: 4, lastColumn: Infinity },
+    ]
+  );
+});
+
+test('fromSourceMap edge cases, _parseMappingsBig errors, frozen getters, and custom subclasses', () => {
+  // 1. Empty SourceMapGenerator -> BasicSourceMapConsumer.fromSourceMap.
+  var emptyFromGen = SourceMapConsumer.fromSourceMap(new SourceMapGenerator());
+  assert.deepStrictEqual(emptyFromGen.sources, []);
+  assert.deepStrictEqual(
+    emptyFromGen.originalPositionFor({ line: 1, column: 0 }),
+    { source: null, line: null, column: null, name: null }
+  );
+
+  // 2. SourceMapConsumer.fromSourceMap fallback on 2^31 coordinate.
+  var bigLine = Math.pow(2, 31);
+  var bigGen = new SourceMapGenerator({ file: 'big.js' });
+  bigGen.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: bigLine, column: 2 },
+    source: 'a.js',
+    name: 'bigSym',
+  });
+  bigGen.addMapping({
+    generated: { line: 1, column: 4 },
+    original: { line: 2, column: 0 },
+    source: 'a.js',
+  });
+  bigGen.addMapping({
+    generated: { line: 2, column: 0 },
+  });
+  var bigConsumer = SourceMapConsumer.fromSourceMap(bigGen);
+  assert.deepStrictEqual(
+    bigConsumer.originalPositionFor({ line: 1, column: 0 }),
+    { source: 'a.js', line: bigLine, column: 2, name: 'bigSym' }
+  );
+  assert.deepStrictEqual(
+    bigConsumer.originalPositionFor({ line: 9, column: 0 }),
+    { source: null, line: null, column: null, name: null }
+  );
+
+  // 3. _parseMappingsBig edge cases following a 2^31 coordinate.
+  var max31 = Math.pow(2, 31) - 1;
+  var overflowPrefix =
+    base64VLQ.encode(0) +
+    base64VLQ.encode(0) +
+    base64VLQ.encode(max31) +
+    base64VLQ.encode(0);
+  // Negative original line (-max31 then -1 -> -1), negative generated col, and source >= sourceCount.
+  var stepDownSeg =
+    base64VLQ.encode(1) +
+    base64VLQ.encode(0) +
+    base64VLQ.encode(-max31) +
+    base64VLQ.encode(0);
+  var negOrigSeg =
+    base64VLQ.encode(2) +
+    base64VLQ.encode(2) +
+    base64VLQ.encode(-1) +
+    base64VLQ.encode(0);
+  var negGenColSeg = base64VLQ.encode(-5);
+  var padSrcSeg =
+    base64VLQ.encode(6) +
+    base64VLQ.encode(0) +
+    base64VLQ.encode(2) +
+    base64VLQ.encode(0);
+  var bigParsed = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: [
+      overflowPrefix,
+      stepDownSeg,
+      negOrigSeg,
+      negGenColSeg,
+      padSrcSeg,
+    ].join(','),
+  });
+  assert.strictEqual(bigParsed._generatedMappings.length, 4);
+  assert.strictEqual(bigParsed._generatedMappings[2].source, null);
+  assert.strictEqual(bigParsed._generatedMappings[3].source, 2);
+
+  assert.throws(
+    () =>
+      new SourceMapConsumer({
+        version: 3,
+        sources: ['a.js'],
+        names: [],
+        mappings: overflowPrefix + ',AA',
+      })._generatedMappings,
+    /Found a source, but no line and column/
+  );
+  assert.throws(
+    () =>
+      new SourceMapConsumer({
+        version: 3,
+        sources: ['a.js'],
+        names: [],
+        mappings: overflowPrefix + ',AAA',
+      })._generatedMappings,
+    /Found a source and line, but no column/
+  );
+  assert.throws(
+    () =>
+      new SourceMapConsumer({
+        version: 3,
+        sources: ['a.js'],
+        names: [],
+        mappings: overflowPrefix + ',ADAA',
+      })._generatedMappings,
+    TypeError
+  );
+
+  // 4. Repeated _originalMappings reads on frozen Basic and Indexed consumers.
+  var frozenBasic = new SourceMapConsumer(util.testMap);
+  Object.freeze(frozenBasic);
+  assert.strictEqual(
+    frozenBasic._originalMappings,
+    frozenBasic._originalMappings
+  );
+
+  var frozenIndexed = new SourceMapConsumer(util.indexedTestMap);
+  Object.freeze(frozenIndexed);
+  assert.strictEqual(
+    frozenIndexed._originalMappings,
+    frozenIndexed._originalMappings
+  );
+
+  // 5. Custom overridden _parseMappings and stateless prototype inheritance.
+  var overridden = new SourceMapConsumer(util.testMap);
+  overridden._parseMappings = function () {
+    this.__generatedMappings = [
+      {
+        generatedLine: 1,
+        generatedColumn: 0,
+        source: 0,
+        originalLine: 1,
+        originalColumn: 0,
+        name: null,
+      },
+    ];
+  };
+  assert.strictEqual(overridden._generatedMappings.length, 1);
+
+  var statelessBasic = Object.create(BasicSourceMapConsumer.prototype);
+  statelessBasic._mappings = 'AAAA';
+  statelessBasic._absoluteSources = ['a.js'];
+  statelessBasic._names = { _array: [] };
+  statelessBasic._parseMappings('AAAA', null);
+  assert.strictEqual(statelessBasic._state.count, 1);
+
+  var statelessBase = Object.create(SourceMapConsumer.prototype);
+  statelessBase._parseMappings = function () {
+    this.__generatedMappings = [
+      {
+        generatedLine: 1,
+        generatedColumn: 0,
+        source: 0,
+        originalLine: 1,
+        originalColumn: 0,
+        name: null,
+      },
+    ];
+  };
+  assert.strictEqual(statelessBase._generatedMappings.length, 1);
+  assert.strictEqual(statelessBase._originalMappings.length, 1);
 });
