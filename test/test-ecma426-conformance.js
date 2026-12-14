@@ -14,17 +14,21 @@
  *   VLQSignedValue, DecodeSourceMapSources and DecodeIndexSourceMap. Every
  *   step that tells a consumer what to do with its input has a test here,
  *   except the ones listed under "Not covered".
+ * - 2026-12-14: SortMappings, added in
+ *   https://github.com/tc39/ecma426/pull/282: mappings at the same generated
+ *   position keep their order in `mappings`.
  *
  * Each test links the part of the spec it checks. There are three kinds:
  *
  * - `todo`: a gap. It fails today without failing the run. Drop `todo` once
  *   the library is fixed. A todo made with `major()` waits for a major
- *   release, because the fix would change results for valid source maps,
- *   make maps that load today throw, or take away leniency that tools rely
- *   on: numbers read as strings, or a map with one stray comma keeping its
- *   mappings. Its reason says which, and the test runner prints it next to
- *   the test. The other todos change results only for invalid maps, without
- *   new throws.
+ *   release, because the fix would change results that callers depend on
+ *   for valid source maps, make maps that load today throw, or take away
+ *   leniency that tools rely on: numbers read as strings, or a map with one
+ *   stray comma keeping its mappings. Its reason says which, and the test
+ *   runner prints it next to the test. The other todos add no throws, and
+ *   change only results for invalid maps or results nothing promised, such
+ *   as the order of mappings at the same generated position.
  * - guard: already conformant, kept to catch regressions.
  * - lock-in: pins current non-conformant behaviour, so that fixing a gap
  *   fails a test as a reminder to drop the matching `todo`.
@@ -599,7 +603,172 @@ test('a name index outside `names` drops the name', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. Resolving sources
+// 7. Order of mappings
+//    https://tc39.es/ecma426/#sec-sortmappings
+//    The mappings are sorted by generated position with a stable sort:
+//    several mappings at the same generated position keep their order in
+//    `mappings`. That's valid, and GetOriginalPositions returns all of them
+//    in that order: https://tc39.es/ecma426/#sec-GetOriginalPositions. An
+//    index map appends each section's mappings in section order:
+//    https://tc39.es/ecma426/#sec-DecodeIndexSourceMap. The library orders
+//    such mappings by source index, original line, original column and name.
+// ---------------------------------------------------------------------------
+
+// Encodes lines of [generated column, source, original line, original column]
+// segments, all absolute and 0-based.
+function encodeSegmentLines(lines) {
+  var previousSource = 0;
+  var previousLine = 0;
+  var previousColumn = 0;
+  return lines
+    .map(function (segments) {
+      var previousGenerated = 0;
+      return segments
+        .map(function (s) {
+          var out =
+            base64VLQ.encode(s[0] - previousGenerated) +
+            base64VLQ.encode(s[1] - previousSource) +
+            base64VLQ.encode(s[2] - previousLine) +
+            base64VLQ.encode(s[3] - previousColumn);
+          previousGenerated = s[0];
+          previousSource = s[1];
+          previousLine = s[2];
+          previousColumn = s[3];
+          return out;
+        })
+        .join(',');
+    })
+    .join(';');
+}
+
+// Each line puts mappings at the same position in the opposite order to the
+// library's: source b.js before a.js, then a later original line before an
+// earlier one.
+var tiedMappings = basicMap({
+  sources: ['a.js', 'b.js'],
+  names: [],
+  mappings: encodeSegmentLines([
+    // Columns already in order.
+    [
+      [0, 1, 0, 0],
+      [0, 0, 2, 0],
+      [0, 0, 0, 0],
+    ],
+    // Columns out of order.
+    [
+      [4, 0, 0, 0],
+      [2, 1, 0, 0],
+      [2, 0, 0, 0],
+    ],
+  ]),
+});
+
+test(
+  'mappings at the same generated position keep their order',
+  { todo: true },
+  () => {
+    assert.deepEqual(decode(tiedMappings), [
+      [1, 0, 'b.js', 1, 0, null],
+      [1, 0, 'a.js', 3, 0, null],
+      [1, 0, 'a.js', 1, 0, null],
+      [2, 2, 'b.js', 1, 0, null],
+      [2, 2, 'a.js', 1, 0, null],
+      [2, 4, 'a.js', 1, 0, null],
+    ]);
+  }
+);
+
+// The library sorts a line of 20 or more mappings another way.
+test(
+  'mappings at the same generated position keep their order on a long line',
+  { todo: true },
+  () => {
+    var segments = [];
+    var expected = [];
+    for (var column = 0; column < 15; column++) {
+      segments.unshift([column, 1, column, 0], [column, 0, column, 0]);
+      expected.push(
+        [1, column, 'b.js', column + 1, 0, null],
+        [1, column, 'a.js', column + 1, 0, null]
+      );
+    }
+    var map = basicMap({
+      sources: ['a.js', 'b.js'],
+      names: [],
+      mappings: encodeSegmentLines([segments]),
+    });
+    assert.deepEqual(decode(map), expected);
+  }
+);
+
+// originalPositionFor() returns one original position: the first of the
+// ones GetOriginalPositions returns.
+test(
+  'originalPositionFor() returns the first mapping at the position',
+  { todo: true },
+  () => {
+    var consumer = new SourceMapConsumer(tiedMappings);
+    var expected = { source: 'b.js', line: 1, column: 0, name: null };
+    assert.deepEqual(
+      consumer.originalPositionFor({ line: 1, column: 0 }),
+      expected
+    );
+    assert.deepEqual(
+      consumer.originalPositionFor({ line: 2, column: 2 }),
+      expected
+    );
+    assert.deepEqual(
+      consumer.originalPositionFor({ line: 2, column: 3 }),
+      expected
+    );
+    assert.deepEqual(
+      consumer.originalPositionFor({
+        line: 2,
+        column: 1,
+        bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+      }),
+      expected
+    );
+  }
+);
+
+// The second section starts at the first section's last mapping, which the
+// spec allows: only a section that starts before it is an error.
+test(
+  'an index map keeps the order of its sections and of their mappings',
+  { todo: true },
+  () => {
+    var map = indexMap([
+      {
+        offset: { line: 0, column: 0 },
+        map: basicMap({
+          names: [],
+          mappings: encodeSegmentLines([[[5, 0, 5, 0]]]),
+        }),
+      },
+      {
+        offset: { line: 0, column: 5 },
+        map: basicMap({
+          names: [],
+          mappings: encodeSegmentLines([
+            [
+              [0, 0, 3, 0],
+              [0, 0, 1, 0],
+            ],
+          ]),
+        }),
+      },
+    ]);
+    assert.deepEqual(decode(map), [
+      [1, 5, 'a.js', 6, 0, null],
+      [1, 5, 'a.js', 4, 0, null],
+      [1, 5, 'a.js', 2, 0, null],
+    ]);
+  }
+);
+
+// ---------------------------------------------------------------------------
+// 8. Resolving sources
 //    https://tc39.es/ecma426/#sec-DecodeSourceMapSources
 //    `sourceRoot` gets a trailing "/" if it has none and is prepended to each
 //    source, and the result is URL-parsed against the source map's URL.
@@ -636,7 +805,7 @@ test(
 );
 
 // ---------------------------------------------------------------------------
-// 8. Unrecognized properties
+// 9. Unrecognized properties
 //    https://tc39.es/ecma426/#sec-extensions
 //    "Source map consumers shall ignore any additional unrecognized
 //    properties, rather than causing the source map to be rejected."
@@ -683,14 +852,14 @@ test('section with extra unknown properties is accepted', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 9. Index source maps
-//    https://tc39.es/ecma426/#sec-DecodeIndexSourceMap
-//    `sections` must be an array, and each section needs an `offset` object
-//    and a `map` object; anything else throws. A section that isn't an
-//    object, an offset that isn't an integer and a section map that fails to
-//    decode are optional errors, with fallbacks: skip the section, use 0,
-//    skip the section. The column offset only applies to mappings on the
-//    section's first line. `file` is read as in a regular source map.
+// 10. Index source maps
+//     https://tc39.es/ecma426/#sec-DecodeIndexSourceMap
+//     `sections` must be an array, and each section needs an `offset` object
+//     and a `map` object; anything else throws. A section that isn't an
+//     object, an offset that isn't an integer and a section map that fails to
+//     decode are optional errors, with fallbacks: skip the section, use 0,
+//     skip the section. The column offset only applies to mappings on the
+//     section's first line. `file` is read as in a regular source map.
 // ---------------------------------------------------------------------------
 
 test('an index map reads `file`', () => {
