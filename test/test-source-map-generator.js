@@ -1440,3 +1440,52 @@ test('addMapping() reads generated as util.getArg() did', () => {
   generator.addMapping(Object.create({ generated: { line: 1, column: 0 } }));
   assert.strictEqual(generator.toJSON().mappings, 'A');
 });
+
+test('.fromSourceMap handles reassigned sourceRoot, overridden _parseMappings, and empty source validation', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: '/orig',
+    sources: ['a.js'],
+    names: ['fn'],
+    mappings: 'AAAAA,CAAAA',
+  });
+  consumer.sourceRoot = '/reassigned';
+  var reassignedJson = SourceMapGenerator.fromSourceMap(consumer).toJSON();
+  assert.strictEqual(reassignedJson.sourceRoot, '/reassigned');
+  assert.deepStrictEqual(reassignedJson.sources, ['a.js', '/orig/a.js']);
+
+  var customConsumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA',
+  });
+  customConsumer._parseMappings = function () {
+    this.__generatedMappings = [
+      {
+        generatedLine: 1,
+        generatedColumn: 0,
+        source: 0,
+        originalLine: 1,
+        originalColumn: 0,
+        name: null,
+      },
+    ];
+  };
+  assert.strictEqual(
+    SourceMapGenerator.fromSourceMap(customConsumer).toJSON().mappings,
+    'AAAA'
+  );
+
+  var emptySrcConsumer = new SourceMapConsumer({
+    version: 3,
+    sourceRoot: 'http://x/a',
+    sources: ['http://x/a/'],
+    names: [],
+    mappings: 'AAAA',
+  });
+  assert.throws(
+    () => SourceMapGenerator.fromSourceMap(emptySrcConsumer),
+    /Invalid mapping/
+  );
+});
