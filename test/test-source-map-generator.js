@@ -10,6 +10,8 @@ var assert = require('node:assert/strict');
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
 var SourceMapConsumer = require('../lib/source-map-consumer').SourceMapConsumer;
+var BasicSourceMapConsumer =
+  require('../lib/source-map-consumer').BasicSourceMapConsumer;
 var SourceNode = require('../lib/source-node').SourceNode;
 var util = require('./util');
 
@@ -1973,4 +1975,202 @@ test('chunked MappingList handles duplicates and sorting across chunk boundaries
   );
   assert.strictEqual(emptyOuter._mappings._objectMode, false);
   assert.strictEqual(emptyOuter.toJSON().mappings, '');
+});
+
+// A consumer whose methods answer the same but are not the built-in ones, so
+// that the generator has to call them instead of copying the parsed rows.
+function throughMethods(consumer) {
+  var proto = SourceMapConsumer.prototype;
+  consumer.eachMapping = function () {
+    return proto.eachMapping.apply(this, arguments);
+  };
+  return consumer;
+}
+
+function mixedMap(sourceRoot) {
+  return {
+    version: 3,
+    file: 'mid.js',
+    sourceRoot: sourceRoot,
+    // c.js has no mappings, and the last name is never used.
+    sources: ['a.js', 'c.js', 'b.js'],
+    sourcesContent: ['A', 'C', null],
+    names: ['x', '', 'unused'],
+    // Unmapped segments, two segments at one position, an empty line and names.
+    mappings: 'AAAAA,CAACC,C,EECD;;AFAA,AACA,GECAD;A',
+  };
+}
+
+test('fromSourceMap() gives the same map from the rows and from the methods', () => {
+  [undefined, '', '/src', 'src', 'http://x.com/'].forEach(function (root) {
+    var fromRows = SourceMapGenerator.fromSourceMap(
+      new SourceMapConsumer(mixedMap(root))
+    );
+    var fromMethods = SourceMapGenerator.fromSourceMap(
+      throughMethods(new SourceMapConsumer(mixedMap(root)))
+    );
+    assert.deepStrictEqual(fromRows.toJSON(), fromMethods.toJSON());
+    // b.js is the second source used.
+    assert.equal(
+      fromRows.toJSON().mappings,
+      'AAAAA,CAACC,C,ECCD;;ADAA,AACA,GCCAD;A'
+    );
+    // Adding to the generator afterwards must find the sources and names.
+    [fromRows, fromMethods].forEach(function (generator) {
+      generator.addMapping({
+        generated: { line: 9, column: 0 },
+        original: { line: 1, column: 0 },
+        source: 'a.js',
+        name: 'x',
+      });
+    });
+    assert.deepStrictEqual(fromRows.toJSON(), fromMethods.toJSON());
+  });
+});
+
+test('fromSourceMap() still rejects a source that is empty relative to the sourceRoot', () => {
+  var map = {
+    version: 3,
+    sourceRoot: '/a/',
+    sources: ['/a/'],
+    names: [],
+    mappings: 'AAAA',
+  };
+  assert.throws(function () {
+    SourceMapGenerator.fromSourceMap(new SourceMapConsumer(map));
+  }, /Invalid mapping/);
+});
+
+test('applySourceMap() gives the same map from the rows and from the methods', () => {
+  function outer(root) {
+    var generator = new SourceMapGenerator({ file: 'o.js', sourceRoot: root });
+    for (var line = 1; line < 6; line++) {
+      // Backwards too: a lookup starts from where the last one ended.
+      [0, 1, 2, 3, 4, 1, 0].forEach(function (column, i) {
+        generator.addMapping({
+          generated: { line: line, column: i },
+          original: { line: line, column: column },
+          source: i === 3 ? 'other.js' : 'mid.js',
+          name: i % 2 ? 'kept' : null,
+        });
+      });
+    }
+    return generator;
+  }
+  [undefined, '/src'].forEach(function (root) {
+    [undefined, 'maps', 'http://x.com/m'].forEach(function (path) {
+      var fromRows = outer(root);
+      fromRows.applySourceMap(
+        new SourceMapConsumer(mixedMap(root)),
+        'mid.js',
+        path
+      );
+      var fromMethods = outer(root);
+      fromMethods.applySourceMap(
+        throughMethods(new SourceMapConsumer(mixedMap(root))),
+        'mid.js',
+        path
+      );
+      assert.deepStrictEqual(fromRows.toJSON(), fromMethods.toJSON());
+    });
+  });
+});
+
+test('applySourceMap() keeps a source that becomes empty', () => {
+  function apply(consumer) {
+    var generator = new SourceMapGenerator({ file: 'o.js', sourceRoot: '/a/' });
+    [0, 1, 2].forEach(function (column) {
+      generator.addMapping({
+        generated: { line: 1, column: column },
+        original: { line: 1, column: column },
+        source: 'mid.js',
+      });
+    });
+    generator.applySourceMap(consumer, 'mid.js');
+    return generator.toJSON();
+  }
+  var map = {
+    version: 3,
+    sources: ['/a/x.js', '/a/', '/a/y.js'],
+    names: [],
+    mappings: 'AAAA,CCAA,CCAA',
+  };
+  var fromRows = apply(new SourceMapConsumer(map));
+  assert.deepStrictEqual(fromRows.sources, ['x.js', '', 'y.js']);
+  assert.deepStrictEqual(
+    fromRows,
+    apply(throughMethods(new SourceMapConsumer(map)))
+  );
+});
+
+test('fromSourceMap() and applySourceMap() call overridden consumer methods', () => {
+  class Shifted extends BasicSourceMapConsumer {
+    eachMapping(callback, context, order) {
+      super.eachMapping(
+        function (mapping) {
+          mapping.originalLine += 10;
+          callback.call(context, mapping);
+        },
+        null,
+        order
+      );
+    }
+    originalPositionFor(args) {
+      var position = super.originalPositionFor(args);
+      position.line += 20;
+      return position;
+    }
+  }
+  var consumer = new Shifted({
+    version: 3,
+    file: 'mid.js',
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA',
+  });
+
+  var copied = SourceMapGenerator.fromSourceMap(consumer);
+  assert.equal(copied.toJSON().mappings, 'AAUA');
+
+  var generator = new SourceMapGenerator({ file: 'o.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'mid.js',
+  });
+  generator.applySourceMap(consumer);
+  assert.equal(generator.toJSON().mappings, 'AAoBA');
+});
+
+test('applySourceMap() finds mappings on lines that are far apart, and in an empty map', () => {
+  function apply(mappings, wrap) {
+    var generator = new SourceMapGenerator({ file: 'o.js' });
+    [1, 2, 90000, 90001, 90000, 1].forEach(function (line, i) {
+      generator.addMapping({
+        generated: { line: 1, column: i },
+        original: { line: line, column: 5 },
+        source: 'mid.js',
+      });
+    });
+    generator.applySourceMap(
+      wrap(
+        new SourceMapConsumer({
+          version: 3,
+          sources: ['a.js'],
+          names: [],
+          mappings: mappings,
+        })
+      ),
+      'mid.js'
+    );
+    return generator.toJSON();
+  }
+  function asIs(consumer) {
+    return consumer;
+  }
+
+  var far = 'AAAA' + ';'.repeat(89999) + 'AACA,EACA,EACA';
+  assert.deepStrictEqual(apply(far, asIs), apply(far, throughMethods));
+  assert.deepStrictEqual(apply(far, asIs).sources, ['a.js', 'mid.js']);
+  assert.deepStrictEqual(apply('', asIs), apply('', throughMethods));
 });

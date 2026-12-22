@@ -328,6 +328,29 @@ const CASES = [
     },
   },
   {
+    name: 'consumer-from-generator',
+    description:
+      'SourceMapConsumer.fromSourceMap() of a generator with every segment, plus one lookup',
+    setup(lib, fixture) {
+      const generator = lib.SourceMapGenerator.fromSourceMap(
+        parsedConsumer(lib, fixture)
+      );
+      return {
+        run() {
+          const smc = lib.SourceMapConsumer.fromSourceMap(generator);
+          return mixResult(0, smc.originalPositionFor({ line: 1, column: 0 }));
+        },
+        checksum() {
+          let h = 0;
+          lib.SourceMapConsumer.fromSourceMap(generator).eachMapping((m) => {
+            h = mixMapping(h, m, false);
+          });
+          return h;
+        },
+      };
+    },
+  },
+  {
     name: 'apply-source-map',
     description:
       'applySourceMap() of a parsed consumer onto a generator with one mapping per segment',
