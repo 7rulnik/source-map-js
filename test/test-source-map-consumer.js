@@ -5170,3 +5170,70 @@ test('fromSourceMap edge cases, _parseMappingsBig errors, frozen getters, and cu
   assert.strictEqual(statelessBase._generatedMappings.length, 1);
   assert.strictEqual(statelessBase._originalMappings.length, 1);
 });
+
+test('eachMapping() works on a locked consumer after _generatedMappings is read', () => {
+  var rawMap = {
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,CAAC;AACA',
+  };
+
+  [Object.freeze, Object.seal, Object.preventExtensions].forEach(
+    function (lock) {
+      [false, true].forEach(function (lookupFirst) {
+        var consumer = new SourceMapConsumer(rawMap);
+        if (lookupFirst) {
+          consumer.originalPositionFor({ line: 1, column: 0 });
+        }
+        lock(consumer);
+        assert.equal(consumer._generatedMappings.length, 3);
+
+        var seen = [];
+        consumer.eachMapping(function (m) {
+          seen.push([m.generatedLine, m.generatedColumn, m.source]);
+        });
+        assert.deepStrictEqual(seen, [
+          [1, 0, 'a.js'],
+          [1, 1, 'a.js'],
+          [2, 0, 'a.js'],
+        ]);
+      });
+    }
+  );
+});
+
+test('eachMapping() runs an override once, before and after the mappings are parsed', () => {
+  [false, true].forEach(function (lookupFirst) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: 'AAAA,CAAC;AACA',
+    });
+    if (lookupFirst) {
+      consumer.originalPositionFor({ line: 1, column: 0 });
+    }
+
+    var calls = 0;
+    consumer.eachMapping = function (callback, context, order) {
+      calls++;
+      return SourceMapConsumer.prototype.eachMapping.call(
+        this,
+        function (m) {
+          m.generatedLine += 10;
+          callback.call(context, m);
+        },
+        null,
+        order
+      );
+    };
+
+    var lines = [];
+    consumer.eachMapping(function (m) {
+      lines.push(m.generatedLine);
+    });
+    assert.equal(calls, 1);
+    assert.deepStrictEqual(lines, [11, 11, 12]);
+  });
+});
