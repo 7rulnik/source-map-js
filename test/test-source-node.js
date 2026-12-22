@@ -1046,10 +1046,36 @@ test('.toString(), .toStringWithSourceMap(), custom walk, and sourceContents get
     null
   );
 
-  // Validation error still throws through map.addMapping fallback on invalid line
+  // Validation error still throws through map.addMapping() on invalid line
   var badNode = new SourceNode(0, 0, 'bad.js', 'x');
   assert.throws(
     () => badNode.toStringWithSourceMap({ file: 'out.js' }),
     /Invalid mapping/
   );
+});
+
+test('.toStringWithSourceMap() adds every mapping through addMapping()', () => {
+  // The generator's storage is private to it: pushing into it from here would
+  // silently lose mappings when it changes.
+  var original = SourceMapGenerator.prototype.addMapping;
+  var added = [];
+  SourceMapGenerator.prototype.addMapping = function (mapping) {
+    added.push([mapping.generated.line, mapping.generated.column]);
+    return original.call(this, mapping);
+  };
+  var result;
+  try {
+    result = new SourceNode(null, null, null, [
+      new SourceNode(1, 0, 'a.js', 'one\ntwo'),
+      'unmapped',
+    ]).toStringWithSourceMap({ file: 'out.js' });
+  } finally {
+    SourceMapGenerator.prototype.addMapping = original;
+  }
+  assert.deepStrictEqual(added, [
+    [1, 0],
+    [2, 0],
+    [2, 3],
+  ]);
+  assert.equal(result.map.toJSON().mappings, 'AAAA;AAAA,G');
 });
