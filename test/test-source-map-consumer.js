@@ -4138,3 +4138,89 @@ test('the per-line index is skipped when the last line is far past the mappings 
   oneLine.originalPositionFor({ line: 1, column: 0 });
   assert.strictEqual(oneLine._lineStarts, false);
 });
+
+test('indexed lookups carry an earlier mapping across an empty prefix on the same line', () => {
+  function section(column, mappings) {
+    return {
+      offset: { line: 0, column },
+      map: { version: 3, sources: ['a.js'], names: [], mappings },
+    };
+  }
+
+  // The first section maps column 3. The last starts at 5 but maps only
+  // column 8. Compare the same positions in an equivalent flat map.
+  const flat = new SourceMapConsumer(section(0, 'GAGA,KAHA').map);
+  const indexed = new SourceMapConsumer({
+    version: 3,
+    sections: [section(0, 'GAGA'), section(4, ''), section(5, 'GAAA')],
+  });
+  for (const column of [2, 3, 4, 5, 6, 8, 7]) {
+    const needle = { line: 1, column };
+    assert.deepEqual(
+      indexed.originalPositionFor(needle),
+      flat.originalPositionFor(needle)
+    );
+  }
+  const next = {
+    line: 1,
+    column: 6,
+    bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+  };
+  assert.deepEqual(
+    indexed.originalPositionFor(next),
+    flat.originalPositionFor(next)
+  );
+  assert.equal(
+    indexed.originalPositionFor({ line: 2, column: 6 }).source,
+    null
+  );
+
+  // An explicit unmapped segment at column 4 stops the search.
+  const unmapped = new SourceMapConsumer({
+    version: 3,
+    sections: [section(0, 'GAGA'), section(4, 'A'), section(5, 'GAAA')],
+  });
+  assert.equal(
+    unmapped.originalPositionFor({ line: 1, column: 6 }).source,
+    null
+  );
+});
+
+test('an empty nested section keeps the search on the requested line and in the requested direction', () => {
+  const map = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['a.js'],
+          names: [],
+          mappings: 'AAAA;CACA',
+        },
+      },
+      {
+        offset: { line: 1, column: 3 },
+        map: {
+          version: 3,
+          sections: [
+            {
+              offset: { line: 0, column: 0 },
+              map: { version: 3, sources: [], names: [], mappings: '' },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(map.originalPositionFor({ line: 2, column: 4 }).line, 2);
+  assert.equal(
+    map.originalPositionFor({
+      line: 2,
+      column: 4,
+      bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+    }).line,
+    null
+  );
+  assert.equal(map.originalPositionFor({ line: 3, column: 4 }).line, null);
+});
