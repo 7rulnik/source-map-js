@@ -1669,7 +1669,8 @@ test('MappingList materialization, standalone usage, and >31-bit coordinates', (
 });
 
 test('direct _mappings.add() and _sources replacement compatibility', () => {
-  // Replacing _sources before any mappings are added keeps columnar mode working.
+  // Direct _mappings.add() keeps the caller's objects, also after _sources was
+  // replaced.
   var ArraySet = require('../lib/array-set').ArraySet;
   var gen1 = new SourceMapGenerator();
   gen1._sources = new ArraySet();
@@ -1690,11 +1691,11 @@ test('direct _mappings.add() and _sources replacement compatibility', () => {
     source: 'custom.js',
     name: null,
   });
-  assert.strictEqual(gen1._mappings._objectMode, false);
+  assert.strictEqual(gen1._mappings._objectMode, true);
   assert.strictEqual(gen1.toJSON().mappings, 'A,KAAA');
 
-  // Direct _mappings.add() with a source not yet in _sources falls back to _objectMode
-  // and throws if never added, or succeeds once added.
+  // Direct _mappings.add() with a source not yet in _sources throws if it's
+  // never added, or succeeds once added.
   var gen2 = new SourceMapGenerator();
   gen2._mappings.add({
     generatedLine: 1,
@@ -1710,6 +1711,31 @@ test('direct _mappings.add() and _sources replacement compatibility', () => {
   assert.throws(() => gen2.toString(), /"lateName" is not in the set/);
   gen2._names.add('lateName');
   assert.strictEqual(gen2.toJSON().mappings, 'AAAAA');
+
+  // A direct add() after addMapping() keeps the mappings added before it.
+  var gen3 = new SourceMapGenerator();
+  gen3.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+    name: 'n',
+  });
+  gen3.addMapping({ generated: { line: 1, column: 4 } });
+  assert.strictEqual(gen3._mappings._objectMode, false);
+  gen3._mappings.add({
+    generatedLine: 1,
+    generatedColumn: 8,
+    originalLine: 1,
+    originalColumn: 2,
+    source: 'a.js',
+    name: null,
+  });
+  gen3.addMapping({
+    generated: { line: 1, column: 2 },
+    original: { line: 1, column: 1 },
+    source: 'a.js',
+  });
+  assert.strictEqual(gen3.toJSON().mappings, 'AAAAA,EAAC,E,IAAC');
 });
 
 test('applySourceMap on columnar and object-mode generators, including custom consumers', () => {
@@ -1881,9 +1907,10 @@ test('chunked MappingList handles duplicates and sorting across chunk boundaries
   var objGen = new SourceMapGenerator({ file: 'chunked.js' });
   objGen._mappings._materialize();
 
-  // Fill chunk 0 (256 entries): indices 0..255, then place an exact duplicate
-  // at index 256 (start of chunk 1) and a same-column non-duplicate at index 257.
-  for (var i = 0; i < 256; i++) {
+  // Fill chunks 0 and 1 (32 + 128 entries): indices 0..159, then place an exact
+  // duplicate at index 160 (start of chunk 2) and a same-column non-duplicate
+  // at index 161.
+  for (var i = 0; i < 160; i++) {
     var m = {
       generated: { line: 1, column: i },
       original: { line: 1, column: i },
@@ -1894,13 +1921,13 @@ test('chunked MappingList handles duplicates and sorting across chunk boundaries
     objGen.addMapping(m);
   }
   var dupAtBoundary = {
-    generated: { line: 1, column: 255 },
-    original: { line: 1, column: 255 },
+    generated: { line: 1, column: 159 },
+    original: { line: 1, column: 159 },
     source: 'a.js',
     name: 'tok',
   };
   var nonDupAtBoundary = {
-    generated: { line: 1, column: 255 },
+    generated: { line: 1, column: 159 },
     original: { line: 2, column: 0 },
     source: 'b.js',
     name: 'tok2',
@@ -1910,10 +1937,11 @@ test('chunked MappingList handles duplicates and sorting across chunk boundaries
   gen.addMapping(nonDupAtBoundary);
   objGen.addMapping(nonDupAtBoundary);
 
-  assert.strictEqual(gen._mappings._chunks.length, 2);
+  assert.strictEqual(gen._mappings._chunks.length, 3);
   assert.strictEqual(gen.toString(), objGen.toString());
 
-  // Unsorted mappings spanning all three chunk tiers (256 + 2048 + 8192 > 11000).
+  // Unsorted mappings spanning every chunk size, up to the largest: the chunks
+  // before it hold 32 + 128 + 512 + 2048 = 2720.
   var unsortedCol = new SourceMapGenerator({ file: 'unsorted-chunks.js' });
   var unsortedObj = new SourceMapGenerator({ file: 'unsorted-chunks.js' });
   unsortedObj._mappings._materialize();
@@ -1928,7 +1956,7 @@ test('chunked MappingList handles duplicates and sorting across chunk boundaries
     unsortedObj.addMapping(item);
   }
   assert.strictEqual(unsortedCol._mappings._objectMode, false);
-  assert.ok(unsortedCol._mappings._chunks.length >= 4);
+  assert.strictEqual(unsortedCol._mappings._chunks.length, 6);
   assert.strictEqual(unsortedCol.toString(), unsortedObj.toString());
 
   // Empty generator applySourceMap keeps columnar mode intact.
