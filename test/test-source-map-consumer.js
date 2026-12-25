@@ -4872,3 +4872,277 @@ test('thousands of identical mappings do not overflow the stack', () => {
     assert.strictEqual(seen, count);
   });
 });
+
+test('indexed lookups carry an earlier mapping across an empty prefix on the same line', () => {
+  function section(column, mappings) {
+    return {
+      offset: { line: 0, column },
+      map: { version: 3, sources: ['a.js'], names: [], mappings },
+    };
+  }
+
+  // The first section maps column 3. The last starts at 5 but maps only
+  // column 8. Compare the same positions in an equivalent flat map.
+  const flat = new SourceMapConsumer(section(0, 'GAGA,KAHA').map);
+  const indexed = new SourceMapConsumer({
+    version: 3,
+    sections: [section(0, 'GAGA'), section(4, ''), section(5, 'GAAA')],
+  });
+  for (const column of [2, 3, 4, 5, 6, 8, 7]) {
+    const needle = { line: 1, column };
+    assert.deepEqual(
+      indexed.originalPositionFor(needle),
+      flat.originalPositionFor(needle)
+    );
+  }
+  const next = {
+    line: 1,
+    column: 6,
+    bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+  };
+  assert.deepEqual(
+    indexed.originalPositionFor(next),
+    flat.originalPositionFor(next)
+  );
+  assert.equal(
+    indexed.originalPositionFor({ line: 2, column: 6 }).source,
+    null
+  );
+
+  // An explicit unmapped segment at column 4 stops the search.
+  const unmapped = new SourceMapConsumer({
+    version: 3,
+    sections: [section(0, 'GAGA'), section(4, 'A'), section(5, 'GAAA')],
+  });
+  assert.equal(
+    unmapped.originalPositionFor({ line: 1, column: 6 }).source,
+    null
+  );
+});
+
+test('an empty nested section keeps the search on the requested line and in the requested direction', () => {
+  const map = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['a.js'],
+          names: [],
+          mappings: 'AAAA;CACA',
+        },
+      },
+      {
+        offset: { line: 1, column: 3 },
+        map: {
+          version: 3,
+          sections: [
+            {
+              offset: { line: 0, column: 0 },
+              map: { version: 3, sources: [], names: [], mappings: '' },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(map.originalPositionFor({ line: 2, column: 4 }).line, 2);
+  assert.equal(
+    map.originalPositionFor({
+      line: 2,
+      column: 4,
+      bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+    }).line,
+    null
+  );
+  assert.equal(map.originalPositionFor({ line: 3, column: 4 }).line, null);
+});
+
+test('indexed lookups give the same result as a flat map with the same mappings', () => {
+  // The mappings of a section that is one column wide: its column, and the
+  // original line or null. A mapping at column 1 is where the next section
+  // starts.
+  var choices = [
+    [],
+    [[0, 1]],
+    [[0, null]],
+    [
+      [0, 1],
+      [0, null],
+    ],
+    [
+      [0, null],
+      [0, 1],
+    ],
+    [[1, 1]],
+    [[1, null]],
+    [
+      [0, null],
+      [1, 1],
+    ],
+    [
+      [0, 1],
+      [1, null],
+    ],
+    [
+      [1, 1],
+      [1, null],
+    ],
+  ];
+  function encode(segments) {
+    var previous = [0, 0, 0];
+    return segments
+      .map(function (segment) {
+        var fields = [segment.column - previous[0]];
+        previous[0] = segment.column;
+        if (segment.line !== null) {
+          fields.push(segment.source - previous[1], segment.line - previous[2]);
+          fields.push(0);
+          previous[1] = segment.source;
+          previous[2] = segment.line;
+        }
+        return fields.map(encodeVLQ).join('');
+      })
+      .join(',');
+  }
+  function lookups(map) {
+    var consumer = new SourceMapConsumer(map);
+    return [0, 1, 2, 3, 4].map(function (column) {
+      return consumer.originalPositionFor({ line: 1, column: column });
+    });
+  }
+  function check(picked, widths) {
+    var flat = [];
+    var sections = [];
+    var offset = 0;
+    picked.forEach(function (mappings, source) {
+      var segments = mappings.map(function (mapping) {
+        return { column: mapping[0], source: 0, line: mapping[1] };
+      });
+      mappings.forEach(function (mapping) {
+        flat.push({
+          column: offset + mapping[0],
+          source: source,
+          line: mapping[1],
+        });
+      });
+      sections.push(section(0, offset, [source + '.js'], encode(segments)));
+      offset += widths[source];
+    });
+    var indexed = { version: 3, sections: sections };
+    var expected = lookups({
+      version: 3,
+      sources: ['0.js', '1.js', '2.js'],
+      names: [],
+      mappings: encode(flat),
+    });
+    var start = sections[1].offset.column;
+    // The last two sections, in a section of their own.
+    var nested = {
+      version: 3,
+      sections: [
+        sections[0],
+        {
+          offset: sections[1].offset,
+          map: {
+            version: 3,
+            sections: sections.slice(1).map(function (inner) {
+              return {
+                offset: { line: 0, column: inner.offset.column - start },
+                map: inner.map,
+              };
+            }),
+          },
+        },
+      ],
+    };
+    [indexed, inOneSection(indexed), nested].forEach(function (map) {
+      assert.deepStrictEqual(lookups(map), expected, JSON.stringify(map));
+    });
+  }
+
+  choices.forEach(function (first) {
+    choices.forEach(function (second) {
+      choices.forEach(function (third) {
+        [
+          [1, 1, 1],
+          [0, 1, 1],
+          [1, 0, 1],
+          [2, 1, 1],
+        ].forEach(function (widths) {
+          // A mapping can't be past the start of the next section.
+          var fits = [first, second].every(function (mappings, i) {
+            return mappings.every(function (mapping) {
+              return mapping[0] <= widths[i];
+            });
+          });
+          if (fits) check([first, second, third], widths);
+        });
+      });
+    });
+  });
+});
+
+test('indexed lookups go back to an earlier section when the next one maps only later lines', () => {
+  // On the second line of the last section: a mapping, and one without a
+  // source.
+  [';AAAA', ';A'].forEach(function (mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sections: [
+        section(0, 0, ['a.js'], 'AAAA'),
+        section(0, 1, ['b.js'], mappings),
+      ],
+    });
+    [1, 2].forEach(function (column) {
+      assert.equal(
+        consumer.originalPositionFor({ line: 1, column: column }).source,
+        'a.js',
+        mappings + ' at column ' + column
+      );
+    });
+    assert.equal(
+      consumer.originalPositionFor({ line: 2, column: 1 }).source,
+      mappings === ';A' ? null : 'b.js'
+    );
+  });
+});
+
+test('indexed lookups ignore a source index out of range when an earlier section has a source there', () => {
+  // The second section has no source with index 1. A flat map gives the same.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      section(0, 0, ['a.js'], 'CAAA'),
+      section(0, 1, ['b.js'], 'ACAA'),
+    ],
+  });
+  assert.equal(
+    consumer.originalPositionFor({ line: 1, column: 1 }).source,
+    'a.js'
+  );
+});
+
+test('indexed lookups do not read a broken section that starts after the position', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      section(0, 0, ['a.js'], 'AAAA'),
+      {
+        offset: { line: 0, column: 1 },
+        map: {
+          version: 3,
+          sections: [section(0, 0, ['b.js'], ''), section(0, 1, ['c.js'], '!')],
+        },
+      },
+    ],
+  });
+  assert.equal(
+    consumer.originalPositionFor({ line: 1, column: 1 }).source,
+    'a.js'
+  );
+  assert.throws(function () {
+    consumer.originalPositionFor({ line: 1, column: 2 });
+  }, /Invalid base64 digit/);
+});

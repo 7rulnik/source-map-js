@@ -325,8 +325,9 @@ and an object is returned with the following properties:
 - `name`: The original identifier, or null if this information is not available.
 
 If the source map has several mappings at that generated position, the last one
-that has an original position is used. In an index map, only the mappings of the
-section that contains the position are considered.
+that has an original position is used. With the default `bias`, an index map
+gives the same result as a regular source map with the mappings of all its
+sections.
 
 ```js
 consumer.originalPositionFor({ line: 2, column: 10 });
