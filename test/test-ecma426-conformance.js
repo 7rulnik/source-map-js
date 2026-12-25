@@ -332,6 +332,9 @@ test('current behaviour: a `file` that is not a string is kept (regression lock-
 //    "If value is 0 and sign is -1, return -2^31."
 //    "If value is ≥ 2^31, throw an error."
 //    So a VLQ holds values from -2^31 to 2^31 - 1.
+//
+//    The consumer and the generator don't call lib/base64-vlq.js: they have
+//    their own copies of its code. So each test checks source maps as well.
 // ---------------------------------------------------------------------------
 
 // The spec only defines decoding. An encoder that accepts values outside the
@@ -344,6 +347,12 @@ test(
   () => {
     assert.throws(() => base64VLQ.encode(Math.pow(2, 31)));
     assert.throws(() => base64VLQ.encode(-Math.pow(2, 31) - 1));
+    var generator = new SourceMapGenerator();
+    generator.addMapping({
+      generated: { line: 1, column: Math.pow(2, 31) },
+    });
+    assert.throws(() => generator.toJSON());
+    assert.throws(() => generator.toString());
   }
 );
 
@@ -355,10 +364,15 @@ test(
     'the spec requires this error, so lookups would throw on maps that work today'
   ),
   () => {
-    // 9 continuation digits and a terminator encode 2^44, far above 2^32.
-    var tooBig = 'gggggggggB';
-    var out = {};
-    assert.throws(() => base64VLQ.decode(tooBig, 0, out));
+    // 2^32, and 9 continuation digits with a terminator, which encode 2^45.
+    ['ggggggE', 'gggggggggB'].forEach((tooBig) => {
+      assert.throws(() => base64VLQ.decode(tooBig, 0, {}), undefined, tooBig);
+      assert.throws(
+        () => decode(basicMap({ mappings: tooBig })),
+        undefined,
+        tooBig
+      );
+    });
   }
 );
 
@@ -369,19 +383,34 @@ test(
     var out = {};
     base64VLQ.decode('B', 0, out);
     assert.equal(out.value, -Math.pow(2, 31));
+    // A valid map: the original column grows to 2^31 in two steps, and `B`
+    // takes it back to 0.
+    var mappings = decode(basicMap({ mappings: 'AAA+/////D,CAAC,CAAB' }));
+    assert.deepEqual(
+      mappings.map((m) => m[4]),
+      [Math.pow(2, 31) - 1, Math.pow(2, 31), 0]
+    );
   }
 );
 
 // Lock in the current result, so that changing it, which changes results for
 // maps that decode today, is a deliberate decision.
 test('current behaviour: VLQ "B" decodes to -0 (regression lock-in)', () => {
+  var message =
+    'When this assertion starts failing, "negative zero" has been changed. ' +
+    'Remove this regression lock-in and un-todo the spec test above.';
   var out = {};
   ['B', 'hA'].forEach((encoded) => {
     base64VLQ.decode(encoded, 0, out);
-    assert.ok(
-      Object.is(out.value, -0),
-      'When this assertion starts failing, "negative zero" has been changed. ' +
-        'Remove this regression lock-in and un-todo the spec test above.'
+    assert.ok(Object.is(out.value, -0), message);
+    // The second line has it in all five fields.
+    assert.deepEqual(
+      decode(basicMap({ mappings: 'AAAAA;' + encoded.repeat(5) })),
+      [
+        [1, 0, 'a.js', 1, 0, 'n'],
+        [2, 0, 'a.js', 1, 0, 'n'],
+      ],
+      message
     );
   });
 });
@@ -801,6 +830,41 @@ test(
     // Today both lose a slash: .../js/a/b.js and http://y.com/a/b.js.
     assert.equal(resolve('a//b.js'), 'https://example.com/js/a//b.js');
     assert.equal(resolve('http://y.com/a//b.js'), 'http://y.com/a//b.js');
+  }
+);
+
+test('a query and a fragment stay in a source', () => {
+  [
+    ['a.vue?vue&type=script', 'https://example.com/js/a.vue?vue&type=script'],
+    ['../a.js?x=1#y', 'https://example.com/a.js?x=1#y'],
+    ['webpack:///./src/a.js?1234', 'webpack:///src/a.js?1234'],
+  ].forEach(([source, expected]) => {
+    var map = basicMap({ sources: [source] });
+    assert.deepEqual(new SourceMapConsumer(map, MAP_URL).sources, [expected]);
+  });
+});
+
+test(
+  'URL parsing keeps "//", "." and ".." after a "?" or "#"',
+  {
+    todo: 'the library treats the query and the fragment as parts of the path',
+  },
+  () => {
+    [
+      // webpack-dev-server's client. Today it loses a slash of "http://".
+      [
+        'webpack:///(webpack)-dev-server/client?http://localhost:8080',
+        'webpack:///(webpack)-dev-server/client?http://localhost:8080',
+      ],
+      // Today .../js/b.
+      ['a.js?x=/../b', 'https://example.com/js/a.js?x=/../b'],
+      ['a.js?x=/./b', 'https://example.com/js/a.js?x=/./b'],
+      ['a.js#x=/../b', 'https://example.com/js/a.js#x=/../b'],
+      ['a.js#//b', 'https://example.com/js/a.js#//b'],
+    ].forEach(([source, expected]) => {
+      var map = basicMap({ sources: [source] });
+      assert.deepEqual(new SourceMapConsumer(map, MAP_URL).sources, [expected]);
+    });
   }
 );
 
