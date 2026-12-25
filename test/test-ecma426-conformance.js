@@ -27,8 +27,7 @@
  *   leniency that tools rely on: numbers read as strings, or a map with one
  *   stray comma keeping its mappings. Its reason says which, and the test
  *   runner prints it next to the test. The other todos add no throws, and
- *   change only results for invalid maps or results nothing promised, such
- *   as the order of mappings at the same generated position.
+ *   change only results for invalid maps.
  * - guard: already conformant, kept to catch regressions.
  * - lock-in: pins current non-conformant behaviour, so that fixing a gap
  *   fails a test as a reminder to drop the matching `todo`.
@@ -612,7 +611,14 @@ test('a name index outside `names` drops the name', () => {
 //    index map appends each section's mappings in section order:
 //    https://tc39.es/ecma426/#sec-DecodeIndexSourceMap. The library orders
 //    such mappings by source index, original line, original column and name.
+//
+//    The fix is one change: keep the order, and return the last of these
+//    mappings from originalPositionFor(). Keeping the order alone would make
+//    lookups worse: see the originalPositionFor() test below.
 // ---------------------------------------------------------------------------
+
+var ORDER_REASON =
+  'eachMapping() would list the mappings of valid maps in another order, and tools write that order into their own maps';
 
 // Encodes lines of [generated column, source, original line, original column]
 // segments, all absolute and 0-based.
@@ -665,7 +671,7 @@ var tiedMappings = basicMap({
 
 test(
   'mappings at the same generated position keep their order',
-  { todo: true },
+  major(ORDER_REASON),
   () => {
     assert.deepEqual(decode(tiedMappings), [
       [1, 0, 'b.js', 1, 0, null],
@@ -681,7 +687,7 @@ test(
 // The library sorts a line of 20 or more mappings another way.
 test(
   'mappings at the same generated position keep their order on a long line',
-  { todo: true },
+  major(ORDER_REASON),
   () => {
     var segments = [];
     var expected = [];
@@ -701,34 +707,55 @@ test(
   }
 );
 
-// originalPositionFor() returns one original position: the first of the
-// ones GetOriginalPositions returns.
+// originalPositionFor() returns one original position, and the spec doesn't say
+// which of the ones GetOriginalPositions returns. The last one is the useful
+// one: generators map the end of one piece of code and then the start of the
+// next, at the same place. For `.a` in `.x{top:0}.a{color:red}`, where a plugin
+// added the `.x` rule, PostCSS writes `<no source>` and then `a.css`.
 test(
-  'originalPositionFor() returns the first mapping at the position',
-  { todo: true },
+  'originalPositionFor() returns the last mapping at the position',
+  major(
+    "valid maps with several mappings at one position would give another result, and Vue's compiler has written such maps in the library's order"
+  ),
   () => {
-    var consumer = new SourceMapConsumer(tiedMappings);
-    var expected = { source: 'b.js', line: 1, column: 0, name: null };
-    assert.deepEqual(
-      consumer.originalPositionFor({ line: 1, column: 0 }),
-      expected
+    // The last mapping isn't the first or the last one in the library's
+    // order, so the test needs both the order and the choice.
+    var consumer = new SourceMapConsumer(
+      basicMap({
+        sources: ['a.js', 'b.js'],
+        names: [],
+        mappings: encodeSegmentLines([
+          // Columns already in order.
+          [
+            [0, 0, 1, 0],
+            [0, 1, 0, 0],
+            [0, 0, 2, 0],
+          ],
+          // Columns out of order.
+          [
+            [4, 0, 0, 0],
+            [2, 0, 1, 0],
+            [2, 1, 0, 0],
+            [2, 0, 2, 0],
+          ],
+        ]),
+      })
     );
-    assert.deepEqual(
-      consumer.originalPositionFor({ line: 2, column: 2 }),
-      expected
-    );
-    assert.deepEqual(
-      consumer.originalPositionFor({ line: 2, column: 3 }),
-      expected
-    );
-    assert.deepEqual(
-      consumer.originalPositionFor({
-        line: 2,
-        column: 1,
-        bias: SourceMapConsumer.LEAST_UPPER_BOUND,
-      }),
-      expected
-    );
+    var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+    [
+      { line: 1, column: 0 },
+      { line: 1, column: 0, bias: LUB },
+      { line: 1, column: 7 },
+      { line: 2, column: 2 },
+      { line: 2, column: 3 },
+      { line: 2, column: 1, bias: LUB },
+    ].forEach((needle) => {
+      assert.deepEqual(
+        consumer.originalPositionFor(needle),
+        { source: 'a.js', line: 3, column: 0, name: null },
+        JSON.stringify(needle)
+      );
+    });
   }
 );
 
@@ -736,7 +763,7 @@ test(
 // spec allows: only a section that starts before it is an error.
 test(
   'an index map keeps the order of its sections and of their mappings',
-  { todo: true },
+  major(ORDER_REASON),
   () => {
     var map = indexMap([
       {
