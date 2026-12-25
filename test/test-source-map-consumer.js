@@ -5237,3 +5237,90 @@ test('eachMapping() runs an override once, before and after the mappings are par
     assert.deepStrictEqual(lines, [11, 11, 12]);
   });
 });
+
+test('fromSourceMap() of a generator reads the same as its serialized map', () => {
+  function read(consumer) {
+    var out = [];
+    [
+      SourceMapConsumer.GENERATED_ORDER,
+      SourceMapConsumer.ORIGINAL_ORDER,
+    ].forEach(function (order) {
+      consumer.eachMapping(
+        function (m) {
+          out.push(Object.assign({}, m));
+        },
+        null,
+        order
+      );
+    });
+    for (var line = 1; line < 5; line++) {
+      out.push(consumer.originalPositionFor({ line: line, column: 3 }));
+      out.push(
+        consumer.generatedPositionFor({ source: 'a.js', line: line, column: 0 })
+      );
+    }
+    return out;
+  }
+
+  var generator = new SourceMapGenerator({ file: 'o.js' });
+  assert.deepStrictEqual(
+    read(SourceMapConsumer.fromSourceMap(generator)),
+    [
+      ...Array(4).fill([
+        { source: null, line: null, column: null, name: null },
+        { line: null, column: null, lastColumn: null },
+      ]),
+    ].flat()
+  );
+
+  // Out of order, with unmapped segments, over more than one chunk.
+  for (var i = 0; i < 600; i++) {
+    var generated = { line: 4 - (i % 4), column: i };
+    generator.addMapping(
+      i % 5 === 0
+        ? { generated: generated }
+        : {
+            generated: generated,
+            original: { line: (i % 7) + 1, column: i % 3 },
+            source: i % 2 ? 'a.js' : 'b.js',
+            name: i % 3 ? 'n' + (i % 4) : null,
+          }
+    );
+  }
+  var consumer = SourceMapConsumer.fromSourceMap(generator);
+  assert.deepStrictEqual(
+    read(consumer),
+    read(new SourceMapConsumer(generator.toString()))
+  );
+
+  // The consumer has its own copy.
+  var before = read(consumer);
+  generator.addMapping({ generated: { line: 1, column: 0 } });
+  assert.deepStrictEqual(read(consumer), before);
+});
+
+test('fromSourceMap() accepts a generator whose mapping list has no _toRows()', () => {
+  function read(hideRows, empty) {
+    var generator = new SourceMapGenerator({ file: 'o.js' });
+    if (!empty) {
+      generator.addMapping({
+        generated: { line: 1, column: 0 },
+        original: { line: 2, column: 3 },
+        source: 'a.js',
+        name: 'n',
+      });
+      generator.addMapping({ generated: { line: 1, column: 4 } });
+    }
+    if (hideRows) {
+      generator._mappings._toRows = undefined;
+    }
+    var out = [];
+    SourceMapConsumer.fromSourceMap(generator).eachMapping(function (m) {
+      out.push(Object.assign({}, m));
+    });
+    return out;
+  }
+  assert.equal(read(true).length, 2);
+  assert.deepStrictEqual(read(true), read(false));
+  assert.deepStrictEqual(read(true, true), []);
+});
