@@ -1468,6 +1468,8 @@ test('mappings added in order keep that order at one generated position', () => 
 });
 
 test('sorting keeps mappings at one generated position that were added in order', () => {
+  // [generatedColumn, originalLine, originalColumn, name]. The mapping at
+  // column 5 comes first, so that the generator has to sort.
   function encode(mappings) {
     var generator = new SourceMapGenerator({ file: 'out.js' });
     mappings.forEach(function (m) {
@@ -1481,26 +1483,42 @@ test('sorting keeps mappings at one generated position that were added in order'
     });
     return generator.toJSON().mappings;
   }
-  var last = [5, 9, 9];
-  [
-    // By original column.
-    [
+  // By original column.
+  assert.strictEqual(
+    encode([
+      [5, 9, 9],
       [0, 1, 1],
       [0, 1, 2],
       [0, 1, 3],
-    ],
-    // The one with a name first: a mapping without a name sorts after it.
-    [
+    ]),
+    'AAAC,AAAC,AAAC,KAQM'
+  );
+  // The one with a name first: a mapping without a name sorts after it.
+  assert.strictEqual(
+    encode([
+      [5, 9, 9],
       [0, 1, 1, 'x'],
       [0, 1, 1],
-    ],
-  ].forEach(function (tied) {
-    // Adding the last mapping first makes the generator sort.
-    assert.strictEqual(
-      encode([last].concat(tied)),
-      encode(tied.concat([last]))
-    );
-  });
+    ]),
+    'AAACA,AAAA,KAQQ'
+  );
+});
+
+test('a mapping added twice is written once', () => {
+  function encode(columns) {
+    var generator = new SourceMapGenerator({ file: 'out.js' });
+    columns.forEach(function (column) {
+      generator.addMapping({
+        generated: { line: 1, column: column },
+        original: { line: 1, column: 1 },
+        source: 'a.js',
+      });
+    });
+    return generator.toJSON().mappings;
+  }
+  assert.strictEqual(encode([0, 0]), 'AAAC');
+  // Out of order, so that the generator has to sort.
+  assert.strictEqual(encode([5, 0, 0]), 'AAAC,KAAA');
 });
 
 test('setSourceContent with null removes the content of that source only', () => {

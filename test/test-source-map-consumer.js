@@ -4260,7 +4260,9 @@ test('originalPositionFor looks up a section that starts in the middle of a line
   });
 });
 
-test('eachMapping sorts an indexed map whose section runs into the next one', () => {
+// The spec doesn't allow sections to overlap. This isn't a promise about such
+// maps, only a check that they still load and come out in generated order.
+test('eachMapping sorts an invalid indexed map whose section runs into the next one', () => {
   var mappings = mappingsOf({
     version: 3,
     sections: [
@@ -4469,6 +4471,8 @@ test('allGeneratedPositionsFor returns every mapping at a column other than 0', 
     segments.push([i, 0, 0, 4]);
     expected.push({ line: 1, column: i, lastColumn: null });
   }
+  // Another column of the same original line isn't a part of the result.
+  segments.push([7, 0, 0, 5]);
   var consumer = new SourceMapConsumer({
     version: 3,
     sources: ['a.js'],

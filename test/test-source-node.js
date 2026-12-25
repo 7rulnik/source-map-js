@@ -873,15 +873,44 @@ test('.fromStringWithSourceMap() sets content only for the sources that have it'
   assert.deepStrictEqual(seen, [['a.js', 'a']]);
 });
 
+// The sources and the contents of a map made from one SourceNode for each
+// source, after a round trip through .fromStringWithSourceMap().
+function contentsAfterRoundTrip(contents) {
+  var node = new SourceNode();
+  Object.entries(contents).forEach(function (entry) {
+    node.add(new SourceNode(1, 0, entry[0], 'x'));
+    node.setSourceContent(entry[0], entry[1]);
+  });
+  var out = node.toStringWithSourceMap({ file: 'out.js' });
+  var map = SourceNode.fromStringWithSourceMap(
+    out.code,
+    new SourceMapConsumer(out.map.toJSON())
+  )
+    .toStringWithSourceMap({ file: 'out.js' })
+    .map.toJSON();
+  return [map.sources, map.sourcesContent];
+}
+
+test('a source named $__proto__ keeps its content', () => {
+  assert.deepStrictEqual(contentsAfterRoundTrip({ $__proto__: 'a' }), [
+    ['$__proto__'],
+    ['a'],
+  ]);
+});
+
 test(
   'a source named __proto__ keeps its content',
   { todo: 'SourceNode loses it, SourceMapGenerator does not' },
   () => {
-    var node = new SourceNode(1, 0, '__proto__', 'x');
-    node.setSourceContent('__proto__', 'content');
-    var map = node.toStringWithSourceMap({ file: 'out.js' }).map.toJSON();
-    assert.deepStrictEqual(map.sources, ['__proto__']);
-    assert.deepStrictEqual(map.sourcesContent, ['content']);
+    // Together with $__proto__, the name that util.toSetString() gives to
+    // __proto__ where it escapes it: neither may get the other's content.
+    assert.deepStrictEqual(
+      contentsAfterRoundTrip({ ['__proto__']: 'a', $__proto__: 'b' }),
+      [
+        ['__proto__', '$__proto__'],
+        ['a', 'b'],
+      ]
+    );
   }
 );
 
@@ -904,15 +933,23 @@ test(
   '.fromStringWithSourceMap() adds nothing for lines past the end of the code',
   { todo: 'adds the text "undefined"' },
   () => {
-    var node = SourceNode.fromStringWithSourceMap(
-      'x',
-      new SourceMapConsumer({
-        version: 3,
-        sources: ['a.js'],
-        names: [],
-        mappings: 'AAAA;AACA;AACA',
-      })
-    );
-    assert.equal(node.toString(), 'x');
+    [
+      ['x', 'AAAA;AACA;AACA'],
+      ['x\ny', 'AAAA;AACA;AACA;AACA'],
+      // No code at all, with and without a source.
+      ['', ';AAAA;AACA'],
+      ['', ';A;A'],
+    ].forEach(function (c) {
+      var node = SourceNode.fromStringWithSourceMap(
+        c[0],
+        new SourceMapConsumer({
+          version: 3,
+          sources: ['a.js'],
+          names: [],
+          mappings: c[1],
+        })
+      );
+      assert.equal(node.toString(), c[0]);
+    });
   }
 );
