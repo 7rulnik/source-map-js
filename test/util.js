@@ -7,6 +7,22 @@
 
 var util = require('../lib/util');
 
+var BASE64_DIGITS =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+// Encodes an integer as a base 64 VLQ, to write `mappings` by hand. Separate
+// from the library's encoder, so that a mistake there can't hide in the tests.
+exports.encodeVLQ = function (value) {
+  var rest = Math.abs(value) * 2 + (value < 0 ? 1 : 0);
+  var result = '';
+  do {
+    var digit = rest % 32;
+    rest = Math.floor(rest / 32);
+    result += BASE64_DIGITS[rest > 0 ? digit + 32 : digit];
+  } while (rest > 0);
+  return result;
+};
+
 // This is a test mapping which maps functions from two different files
 // (one.js and two.js) to a minified generated source.
 //
