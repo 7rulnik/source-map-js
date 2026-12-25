@@ -1440,3 +1440,139 @@ test('addMapping() reads generated as util.getArg() did', () => {
   generator.addMapping(Object.create({ generated: { line: 1, column: 0 } }));
   assert.strictEqual(generator.toJSON().mappings, 'A');
 });
+
+test('mappings added out of order on one line are sorted by column', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  [9, 4, 0].forEach(function (column) {
+    generator.addMapping({
+      generated: { line: 1, column: column },
+      original: { line: 1, column: column },
+      source: 'a.js',
+    });
+  });
+  assert.strictEqual(generator.toJSON().mappings, 'AAAA,IAAI,KAAK');
+});
+
+test('mappings added in order keep that order at one generated position', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  ['b.js', 'a.js'].forEach(function (source) {
+    generator.addMapping({
+      generated: { line: 1, column: 0 },
+      original: { line: 1, column: 0 },
+      source: source,
+    });
+  });
+  // b.js, then a.js: sorting them by source would give 'ACAA,ADAA'.
+  assert.deepStrictEqual(generator.toJSON().sources, ['b.js', 'a.js']);
+  assert.strictEqual(generator.toJSON().mappings, 'AAAA,ACAA');
+});
+
+test('sorting keeps mappings at one generated position that were added in order', () => {
+  function encode(mappings) {
+    var generator = new SourceMapGenerator({ file: 'out.js' });
+    mappings.forEach(function (m) {
+      var mapping = {
+        generated: { line: 1, column: m[0] },
+        original: { line: m[1], column: m[2] },
+        source: 'a.js',
+      };
+      if (m[3]) mapping.name = m[3];
+      generator.addMapping(mapping);
+    });
+    return generator.toJSON().mappings;
+  }
+  var last = [5, 9, 9];
+  [
+    // By original column.
+    [
+      [0, 1, 1],
+      [0, 1, 2],
+      [0, 1, 3],
+    ],
+    // The one with a name first: a mapping without a name sorts after it.
+    [
+      [0, 1, 1, 'x'],
+      [0, 1, 1],
+    ],
+  ].forEach(function (tied) {
+    // Adding the last mapping first makes the generator sort.
+    assert.strictEqual(
+      encode([last].concat(tied)),
+      encode(tied.concat([last]))
+    );
+  });
+});
+
+test('setSourceContent with null removes the content of that source only', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  ['a.js', 'b.js'].forEach(function (source, i) {
+    generator.addMapping({
+      generated: { line: i + 1, column: 0 },
+      original: { line: 1, column: 0 },
+      source: source,
+    });
+  });
+
+  // Nothing to remove yet.
+  generator.setSourceContent('a.js', null);
+  assert.ok(!('sourcesContent' in generator.toJSON()));
+
+  generator.setSourceContent('a.js', 'a');
+  generator.setSourceContent('b.js', 'b');
+  assert.deepStrictEqual(generator.toJSON().sourcesContent, ['a', 'b']);
+
+  generator.setSourceContent('a.js', null);
+  assert.deepStrictEqual(generator.toJSON().sourcesContent, [null, 'b']);
+
+  // With the last content gone, the map has no sourcesContent.
+  generator.setSourceContent('b.js', null);
+  assert.ok(!('sourcesContent' in generator.toJSON()));
+
+  // And content can be added again.
+  generator.setSourceContent('b.js', 'b2');
+  assert.deepStrictEqual(generator.toJSON().sourcesContent, [null, 'b2']);
+});
+
+test('applySourceMap adds no source for a mapping without one', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+  });
+  generator.addMapping({ generated: { line: 1, column: 5 } });
+  generator.applySourceMap(
+    new SourceMapConsumer({
+      version: 3,
+      file: 'a.js',
+      sources: ['a.ts'],
+      names: [],
+      mappings: 'AAAA',
+    })
+  );
+  assert.deepStrictEqual(generator.toJSON().sources, ['a.ts']);
+  assert.strictEqual(generator.toJSON().mappings, 'AAAA,K');
+});
+
+test('applySourceMap keeps content that the applied map does not have', () => {
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+  });
+  generator.setSourceContent('a.ts', 'content of a.ts');
+  generator.applySourceMap(
+    new SourceMapConsumer({
+      version: 3,
+      file: 'a.js',
+      sources: ['a.ts'],
+      names: [],
+      mappings: 'AAAA',
+    })
+  );
+  assert.deepStrictEqual(generator.toJSON().sources, ['a.ts']);
+  assert.deepStrictEqual(generator.toJSON().sourcesContent, [
+    'content of a.ts',
+  ]);
+});

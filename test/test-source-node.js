@@ -819,3 +819,100 @@ test('no-arg constructor', () => {
   node.add('hello');
   assert.equal(node.toString(), 'hello');
 });
+
+test('empty strings are not added as chunks', () => {
+  var node = new SourceNode(null, null, null, ['a', '', 'b']);
+  node.add('');
+  node.add(['', 'c']);
+  assert.equal(node.join('-').toString(), 'a-b-c');
+});
+
+test('.toStringWithSourceMap() maps the switches between code with and without a source', () => {
+  function mappings(chunks) {
+    var seen = [];
+    new SourceMapConsumer(
+      new SourceNode(null, null, null, chunks)
+        .toStringWithSourceMap({ file: 'out.js' })
+        .map.toJSON()
+    ).eachMapping(function (m) {
+      seen.push([m.generatedColumn, m.source]);
+    });
+    return seen;
+  }
+  function mapped(code) {
+    return new SourceNode(1, 0, 'a.js', code);
+  }
+  // Back to the same original position: it's mapped again.
+  assert.deepStrictEqual(mappings([mapped('aa'), 'bb', mapped('cc')]), [
+    [0, 'a.js'],
+    [2, null],
+    [4, 'a.js'],
+  ]);
+  // Several chunks without a source in a row: only the first is mapped.
+  assert.deepStrictEqual(mappings([mapped('aa'), 'bb', 'cc', 'dd']), [
+    [0, 'a.js'],
+    [2, null],
+  ]);
+});
+
+test('.fromStringWithSourceMap() sets content only for the sources that have it', () => {
+  var node = SourceNode.fromStringWithSourceMap(
+    'ab',
+    new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js', 'b.js'],
+      sourcesContent: ['a', null],
+      names: [],
+      mappings: 'AAAA,CCAA',
+    })
+  );
+  var seen = [];
+  node.walkSourceContents(function (source, content) {
+    seen.push([source, content]);
+  });
+  assert.deepStrictEqual(seen, [['a.js', 'a']]);
+});
+
+test(
+  'a source named __proto__ keeps its content',
+  { todo: 'SourceNode loses it, SourceMapGenerator does not' },
+  () => {
+    var node = new SourceNode(1, 0, '__proto__', 'x');
+    node.setSourceContent('__proto__', 'content');
+    var map = node.toStringWithSourceMap({ file: 'out.js' }).map.toJSON();
+    assert.deepStrictEqual(map.sources, ['__proto__']);
+    assert.deepStrictEqual(map.sourcesContent, ['content']);
+  }
+);
+
+test('.fromStringWithSourceMap() keeps the code when the map goes past its end', () => {
+  // The map has mappings on lines 1, 5 and twice on line 5: all but the first
+  // are past the end of the code.
+  var node = SourceNode.fromStringWithSourceMap(
+    'x\n',
+    new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: 'AAAA;;;;AACA,CAAC',
+    })
+  );
+  assert.equal(node.toString(), 'x\n');
+});
+
+test(
+  '.fromStringWithSourceMap() adds nothing for lines past the end of the code',
+  { todo: 'adds the text "undefined"' },
+  () => {
+    var node = SourceNode.fromStringWithSourceMap(
+      'x',
+      new SourceMapConsumer({
+        version: 3,
+        sources: ['a.js'],
+        names: [],
+        mappings: 'AAAA;AACA;AACA',
+      })
+    );
+    assert.equal(node.toString(), 'x');
+  }
+);
