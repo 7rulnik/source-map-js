@@ -24,62 +24,71 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { SourceMapConsumer, SourceMapGenerator } = require('../source-map');
 
-// toString() has to serialize the same map as toJSON().
-function assertMap(generator, expected) {
-  assert.deepStrictEqual(generator.toJSON(), expected);
-  assert.deepStrictEqual(JSON.parse(generator.toString()), expected);
+// Checks toJSON() and toString(), each on a new generator: Vue only calls
+// toJSON(), and a map from csso or PostCSS can go straight to toString().
+function assertMap(build, expected) {
+  assert.deepStrictEqual(build().toJSON(), expected);
+  assert.deepStrictEqual(JSON.parse(build().toString()), expected);
 }
 
 // The same map as a plain one and as an index map with one section.
 function plainAndIndexed(map) {
+  const sections = [{ offset: { line: 0, column: 0 }, map }];
   return [
     ['plain map', map],
-    [
-      'index map',
-      { version: 3, sections: [{ offset: { line: 0, column: 0 }, map }] },
-    ],
+    ['index map', { version: 3, file: map.file, sections }],
   ];
 }
 
 test('Vue templates: _sources.add(), _names.add() and _mappings.add()', () => {
   // https://github.com/vuejs/core/blob/66fe123e2cf87e5e9ee752e0d90af2494ca3048c/packages/compiler-core/src/codegen.ts#L256-L278
   const filename = 'App.vue';
-  const map = new SourceMapGenerator();
-  map.setSourceContent(filename, '{{ foo }}\n{{ foo }}');
-  map._sources.add(filename);
+  const source = '{{ foo }}\n   foo bar\n<p>foo';
+  function build() {
+    const map = new SourceMapGenerator();
+    map.setSourceContent(filename, source);
+    map._sources.add(filename);
 
-  function addMapping(generated, original, name = null) {
-    const { _names, _mappings } = map;
-    if (name !== null && !_names.has(name)) _names.add(name);
-    _mappings.add({
-      originalLine: original.line,
-      originalColumn: original.column - 1,
-      generatedLine: generated.line,
-      generatedColumn: generated.column - 1,
-      source: filename,
-      name,
-    });
+    function addMapping(generated, original, name = null) {
+      const { _names, _mappings } = map;
+      if (name !== null && !_names.has(name)) _names.add(name);
+      _mappings.add({
+        originalLine: original.line,
+        originalColumn: original.column - 1,
+        generatedLine: generated.line,
+        generatedColumn: generated.column - 1,
+        source: filename,
+        name,
+      });
+    }
+    addMapping({ line: 1, column: 1 }, { line: 1, column: 1 });
+    addMapping({ line: 3, column: 5 }, { line: 1, column: 4 }, 'foo');
+    addMapping({ line: 3, column: 9 }, { line: 2, column: 4 });
+    addMapping({ line: 3, column: 13 }, { line: 2, column: 8 }, 'bar');
+    addMapping({ line: 4, column: 1 }, { line: 3, column: 1 });
+    addMapping({ line: 4, column: 3 }, { line: 3, column: 4 }, 'foo');
+    return map;
   }
-  addMapping({ line: 1, column: 1 }, { line: 1, column: 1 });
-  addMapping({ line: 3, column: 5 }, { line: 1, column: 4 }, 'foo');
-  addMapping({ line: 3, column: 9 }, { line: 2, column: 4 }, 'foo');
 
-  assertMap(map, {
+  assertMap(build, {
     version: 3,
     sources: ['App.vue'],
-    names: ['foo'],
-    mappings: 'AAAA;;IAAGA,IACAA',
-    sourcesContent: ['{{ foo }}\n{{ foo }}'],
+    names: ['foo', 'bar'],
+    mappings: 'AAAA;;IAAGA,IACA,IAAIC;AACP,EAAGD',
+    sourcesContent: [source],
   });
 });
 
 test('Vue templates without mappings: _sources.add() keeps the source', () => {
   // setSourceContent() alone leaves the source and its content out.
-  const map = new SourceMapGenerator();
-  map.setSourceContent('App.vue', '<br>');
-  map._sources.add('App.vue');
+  function build() {
+    const map = new SourceMapGenerator();
+    map.setSourceContent('App.vue', '<br>');
+    map._sources.add('App.vue');
+    return map;
+  }
 
-  assertMap(map, {
+  assertMap(build, {
     version: 3,
     sources: ['App.vue'],
     names: [],
@@ -115,7 +124,7 @@ test('Vue SFC blocks: _mappings.add() with file and sourceRoot set', () => {
   const source = '<style>\n' + block + '\n</style>';
 
   for (const sourceRoot of ['', 'src']) {
-    assertMap(generateSourceMap('App.vue', source, block, sourceRoot), {
+    assertMap(() => generateSourceMap('App.vue', source, block, sourceRoot), {
       version: 3,
       sources: ['App.vue'],
       names: [],
@@ -161,13 +170,14 @@ function mapLines(oldMap, newMap) {
   return generator;
 }
 
-// a.vue 11:1, then b.vue 12:3 with a name. c.vue has no mappings.
+// a.vue 11:1, then b.vue 12:3 with a name. c.vue has no mappings, and d.vue
+// has no content either.
 const OLD_MAP = {
   version: 3,
-  sources: ['a.vue', 'b.vue', 'c.vue'],
+  sources: ['a.vue', 'b.vue', 'c.vue', 'd.vue'],
   names: ['foo'],
   mappings: 'AAUA;ECCEA',
-  sourcesContent: ['a content', 'b content', 'c content'],
+  sourcesContent: ['a content', 'b content', 'c content', null],
 };
 // Line 1 to line 2, line 2 to line 1.
 const NEW_MAP = {
@@ -178,28 +188,28 @@ const NEW_MAP = {
 };
 
 test('Vue and intlify: _sources.add() after addMapping(), then _sourceRoot and _file', () => {
-  // The source already added by addMapping() keeps its place, and the one
-  // without mappings stays in the map with its content.
-  assertMap(mapLines({ ...OLD_MAP, file: 'a.vue', sourceRoot: '' }, NEW_MAP), {
+  // The sources already added by addMapping() keep their places, and the ones
+  // without mappings stay in the map.
+  const oldMap = { ...OLD_MAP, file: 'a.vue', sourceRoot: '' };
+  assertMap(() => mapLines(oldMap, NEW_MAP), {
     version: 3,
-    sources: ['b.vue', 'a.vue', 'c.vue'],
+    sources: ['b.vue', 'a.vue', 'c.vue', 'd.vue'],
     names: ['foo'],
     mappings: 'AAWEA;ACDF',
     file: 'a.vue',
     sourceRoot: '',
-    sourcesContent: ['b content', 'a content', 'c content'],
+    sourcesContent: ['b content', 'a content', 'c content', null],
   });
 });
 
 test('Vue and intlify: _sourceRoot and _file set to undefined', () => {
-  const generator = mapLines(OLD_MAP, NEW_MAP);
-  assert.strictEqual(generator._sourceRoot, undefined);
-  assertMap(generator, {
+  // The old map has neither field.
+  assertMap(() => mapLines(OLD_MAP, NEW_MAP), {
     version: 3,
-    sources: ['b.vue', 'a.vue', 'c.vue'],
+    sources: ['b.vue', 'a.vue', 'c.vue', 'd.vue'],
     names: ['foo'],
     mappings: 'AAWEA;ACDF',
-    sourcesContent: ['b content', 'a content', 'c content'],
+    sourcesContent: ['b content', 'a content', 'c content', null],
   });
 });
 
@@ -213,7 +223,7 @@ test('Vue and intlify: _sourceRoot set after the sources were added', () => {
   delete map.sourcesContent;
   assert.deepStrictEqual(map, {
     version: 3,
-    sources: ['src/b.vue', 'src/a.vue', 'src/c.vue'],
+    sources: ['src/b.vue', 'src/a.vue', 'src/c.vue', 'src/d.vue'],
     names: ['foo'],
     mappings: 'AAWEA;ACDF',
     file: 'a.vue',
@@ -223,86 +233,109 @@ test('Vue and intlify: _sourceRoot set after the sources were added', () => {
 
 test('Vue scripts with inline templates: _sources.add() before addMapping()', () => {
   // https://github.com/vuejs/core/blob/66fe123e2cf87e5e9ee752e0d90af2494ca3048c/packages/compiler-sfc/src/compileScript.ts#L1380-L1417
-  const generator = new SourceMapGenerator();
-  const addMapping = (map, lineOffset = 0) => {
-    const consumer = new SourceMapConsumer(map);
-    consumer.sources.forEach((sourceFile) => {
-      generator._sources.add(sourceFile);
-      const sourceContent = consumer.sourceContentFor(sourceFile);
-      if (sourceContent != null) {
-        generator.setSourceContent(sourceFile, sourceContent);
-      }
-    });
-    consumer.eachMapping((m) => {
-      if (m.originalLine == null) return;
-      generator.addMapping({
-        generated: {
-          line: m.generatedLine + lineOffset,
-          column: m.generatedColumn,
-        },
-        original: { line: m.originalLine, column: m.originalColumn },
-        source: m.source,
-        name: m.name,
-      });
-    });
-  };
   const scriptMap = { ...OLD_MAP, file: 'a.vue', sourceRoot: '' };
-  addMapping(scriptMap);
   // The template has the script's source too, as in one .vue file.
-  addMapping(
-    {
-      version: 3,
-      sources: ['a.vue'],
-      names: ['bar'],
-      mappings: 'AAAAA',
-      sourcesContent: ['a content'],
-    },
-    2
-  );
-  generator._sourceRoot = scriptMap.sourceRoot;
-  generator._file = scriptMap.file;
-
-  assertMap(generator, {
+  const templateMap = {
     version: 3,
-    sources: ['a.vue', 'b.vue', 'c.vue'],
+    sources: ['a.vue'],
+    names: ['bar'],
+    mappings: 'AAAAA',
+    sourcesContent: ['a content'],
+  };
+  function build() {
+    const generator = new SourceMapGenerator();
+    const addMapping = (map, lineOffset = 0) => {
+      const consumer = new SourceMapConsumer(map);
+      consumer.sources.forEach((sourceFile) => {
+        generator._sources.add(sourceFile);
+        const sourceContent = consumer.sourceContentFor(sourceFile);
+        if (sourceContent != null) {
+          generator.setSourceContent(sourceFile, sourceContent);
+        }
+      });
+      consumer.eachMapping((m) => {
+        if (m.originalLine == null) return;
+        generator.addMapping({
+          generated: {
+            line: m.generatedLine + lineOffset,
+            column: m.generatedColumn,
+          },
+          original: { line: m.originalLine, column: m.originalColumn },
+          source: m.source,
+          name: m.name,
+        });
+      });
+    };
+    addMapping(scriptMap);
+    addMapping(templateMap, 2);
+    generator._sourceRoot = scriptMap.sourceRoot;
+    generator._file = scriptMap.file;
+    return generator;
+  }
+
+  assertMap(build, {
+    version: 3,
+    sources: ['a.vue', 'b.vue', 'c.vue', 'd.vue'],
     names: ['foo', 'bar'],
     mappings: 'AAUA;ECCEA;ADXFC',
     file: 'a.vue',
     sourceRoot: '',
-    sourcesContent: ['a content', 'b content', 'c content'],
+    sourcesContent: ['a content', 'b content', 'c content', null],
   });
+});
+
+test('intlify: a mapping kept after eachMapping()', async (t) => {
+  // https://github.com/intlify/bundle-tools/blob/6724e72091b563c3eca2c9640adcea5c9fd063d2/packages/bundle-utils/src/codegen.ts#L313-L324
+  // It keeps the first mapping and reads its positions in a later loop, so
+  // every call has to get an object of its own.
+  for (const [name, map] of plainAndIndexed(OLD_MAP)) {
+    await t.test(name, () => {
+      let first = null;
+      new SourceMapConsumer(map).eachMapping((m) => {
+        if (first) return;
+        first = m;
+      });
+      assert.strictEqual(first.generatedLine, 1);
+      assert.strictEqual(first.generatedColumn, 0);
+      assert.strictEqual(first.originalLine, 11);
+      assert.strictEqual(first.originalColumn, 0);
+    });
+  }
 });
 
 test('css-tree and csso: reused position objects, then _file', () => {
   // css-tree changes `original` and `generated` between addMapping() calls:
   // https://github.com/csstree/csstree/blob/8a6caba481be4cae4b0e8690af643ff8e59271f2/lib/generator/sourceMap.js
-  const map = new SourceMapGenerator();
-  const original = { line: 1, column: 0 };
-  const generated = { line: 1, column: 0 };
-  const activatedGenerated = { line: 1, column: 0 };
-  const activatedMapping = { generated: activatedGenerated };
+  function build() {
+    const map = new SourceMapGenerator();
+    const original = { line: 1, column: 0 };
+    const generated = { line: 1, column: 0 };
+    const activatedGenerated = { line: 1, column: 0 };
+    const activatedMapping = { generated: activatedGenerated };
 
-  map.addMapping({ source: 'in.css', original, generated });
-  original.line = 2;
-  original.column = 2;
-  generated.column = 2;
-  map.addMapping({ source: 'in.css', original, generated });
-  activatedGenerated.column = 11;
-  map.addMapping(activatedMapping);
-  original.line = 5;
-  original.column = 0;
-  generated.column = 12;
-  map.addMapping({ source: 'in.css', original, generated });
-  activatedGenerated.column = 20;
-  map.addMapping(activatedMapping);
+    map.addMapping({ source: 'in.css', original, generated });
+    original.line = 2;
+    original.column = 2;
+    generated.column = 2;
+    map.addMapping({ source: 'in.css', original, generated });
+    activatedGenerated.column = 11;
+    map.addMapping(activatedMapping);
+    original.line = 5;
+    original.column = 0;
+    generated.column = 12;
+    map.addMapping({ source: 'in.css', original, generated });
+    activatedGenerated.column = 20;
+    map.addMapping(activatedMapping);
 
-  // csso gets the generator from css-tree, so it can't pass `file` to the
-  // constructor:
-  // https://github.com/css/csso/blob/1ebc6709119284e3e1cd6d0b8d6c94074bb40921/lib/index.js#L96-L99
-  map._file = 'in.css';
-  map.setSourceContent('in.css', 'content');
+    // csso gets the generator from css-tree, so it can't pass `file` to the
+    // constructor:
+    // https://github.com/css/csso/blob/1ebc6709119284e3e1cd6d0b8d6c94074bb40921/lib/index.js#L96-L99
+    map._file = 'in.css';
+    map.setSourceContent('in.css', 'content');
+    return map;
+  }
 
-  assertMap(map, {
+  assertMap(build, {
     version: 3,
     sources: ['in.css'],
     names: [],
@@ -314,30 +347,33 @@ test('css-tree and csso: reused position objects, then _file', () => {
 
 test('PostCSS: one mapping object reused for every addMapping()', () => {
   // https://github.com/postcss/postcss/blob/7c6320aa2e0b538be78d7a10e1c0668d167df1b8/lib/map-generator.js#L165-L169
-  const map = new SourceMapGenerator({
-    file: 'out.css',
-    ignoreInvalidMapping: true,
-  });
-  const mapping = {
-    generated: { column: 0, line: 0 },
-    original: { column: 0, line: 0 },
-    source: '',
-  };
-  [
-    ['a.css', 1, 0, 1, 0],
-    ['a.css', 1, 4, 2, 2],
-    ['b.css', 2, 0, 1, 0],
-    ['<no source>', 3, 0, 1, 0],
-  ].forEach(([source, line, column, originalLine, originalColumn]) => {
-    mapping.generated.line = line;
-    mapping.generated.column = column;
-    mapping.source = source;
-    mapping.original.line = originalLine;
-    mapping.original.column = originalColumn;
-    map.addMapping(mapping);
-  });
+  function build() {
+    const map = new SourceMapGenerator({
+      file: 'out.css',
+      ignoreInvalidMapping: true,
+    });
+    const mapping = {
+      generated: { column: 0, line: 0 },
+      original: { column: 0, line: 0 },
+      source: '',
+    };
+    [
+      ['a.css', 1, 0, 1, 0],
+      ['a.css', 1, 4, 2, 2],
+      ['b.css', 2, 0, 1, 0],
+      ['<no source>', 3, 0, 1, 0],
+    ].forEach(([source, line, column, originalLine, originalColumn]) => {
+      mapping.generated.line = line;
+      mapping.generated.column = column;
+      mapping.source = source;
+      mapping.original.line = originalLine;
+      mapping.original.column = originalColumn;
+      map.addMapping(mapping);
+    });
+    return map;
+  }
 
-  assertMap(map, {
+  assertMap(build, {
     version: 3,
     sources: ['a.css', 'b.css', '<no source>'],
     names: [],
@@ -359,16 +395,25 @@ test('PostCSS: consumer.file = ... sets the file for fromSourceMap()', async (t)
   // https://github.com/postcss/postcss/blob/7c6320aa2e0b538be78d7a10e1c0668d167df1b8/lib/map-generator.js#L123-L129
   const { file, ...withoutFile } = PREVIOUS_MAP;
   const cases = plainAndIndexed(PREVIOUS_MAP);
-  cases.push(['plain map without file', withoutFile]);
+  for (const [name, map] of plainAndIndexed(withoutFile)) {
+    cases.push([name + ' without file', map]);
+  }
 
   for (const [name, previous] of cases) {
     await t.test(name, () => {
       const prev = new SourceMapConsumer(JSON.stringify(previous));
       prev.file = 'out.css';
+      const expected = { ...PREVIOUS_MAP, file: 'out.css' };
       assertMap(
-        SourceMapGenerator.fromSourceMap(prev, { ignoreInvalidMapping: true }),
-        { ...PREVIOUS_MAP, file: 'out.css' }
+        () =>
+          SourceMapGenerator.fromSourceMap(prev, {
+            ignoreInvalidMapping: true,
+          }),
+        expected
       );
+      // PostCSS 8.4.35 and older pass no options:
+      // https://github.com/postcss/postcss/blob/8.4.31/lib/map-generator.js#L98-L100
+      assertMap(() => SourceMapGenerator.fromSourceMap(prev), expected);
       // PostCSS keeps the consumer and looks positions up in it later.
       assert.deepStrictEqual(
         { ...prev.originalPositionFor({ line: 2, column: 2 }) },
@@ -378,28 +423,53 @@ test('PostCSS: consumer.file = ... sets the file for fromSourceMap()', async (t)
   }
 });
 
-test('PostCSS: consumer.sourcesContent = null leaves contents out of applySourceMap()', () => {
-  // https://github.com/postcss/postcss/blob/7c6320aa2e0b538be78d7a10e1c0668d167df1b8/lib/map-generator.js#L46-L63
-  const generator = new SourceMapGenerator({ file: 'out.css' });
-  generator.addMapping({
-    generated: { line: 1, column: 0 },
-    original: { line: 2, column: 2 },
-    source: 'middle.css',
-  });
+test('PostCSS: a consumer passed as the previous map', async (t) => {
+  // https://github.com/postcss/postcss/blob/7c6320aa2e0b538be78d7a10e1c0668d167df1b8/lib/previous-map.js#L133-L136
+  // A consumer that isn't an instance of SourceMapConsumer would be rejected.
+  for (const [name, map] of plainAndIndexed(PREVIOUS_MAP)) {
+    await t.test(name, () => {
+      const prev = new SourceMapConsumer(map);
+      assert.ok(prev instanceof SourceMapConsumer);
+      assertMap(() => SourceMapGenerator.fromSourceMap(prev), PREVIOUS_MAP);
+    });
+  }
+});
 
-  const map = new SourceMapConsumer(JSON.stringify(PREVIOUS_MAP));
-  // PostCSS only clears the contents when it sees some.
-  assert.ok(map.sourcesContent);
-  map.sourcesContent = null;
-  generator.applySourceMap(map, 'middle.css', 'styles');
+test('PostCSS: clearing consumer.sourcesContent leaves contents out of applySourceMap()', async (t) => {
+  const cases = [
+    // https://github.com/postcss/postcss/blob/7c6320aa2e0b538be78d7a10e1c0668d167df1b8/lib/map-generator.js#L46-L63
+    ['null', () => null],
+    // PostCSS 8.4.33 and older:
+    // https://github.com/postcss/postcss/blob/8.4.31/lib/map-generator.js#L51-L55
+    ['an array of nulls', (contents) => contents.map(() => null)],
+  ];
 
-  assertMap(generator, {
-    version: 3,
-    sources: ['styles/b.scss'],
-    names: ['foo'],
-    mappings: 'AACEA',
-    file: 'out.css',
-  });
+  for (const [name, clear] of cases) {
+    await t.test(name, () => {
+      function build() {
+        const generator = new SourceMapGenerator({ file: 'out.css' });
+        generator.addMapping({
+          generated: { line: 1, column: 0 },
+          original: { line: 2, column: 2 },
+          source: 'middle.css',
+        });
+        const map = new SourceMapConsumer(JSON.stringify(PREVIOUS_MAP));
+        // PostCSS only clears the contents when it sees some.
+        assert.ok(map.sourcesContent);
+        map.sourcesContent = clear(map.sourcesContent);
+        generator.applySourceMap(map, 'middle.css', 'styles');
+        return generator;
+      }
+
+      assertMap(build, {
+        version: 3,
+        sources: ['styles/b.scss'],
+        names: ['foo'],
+        mappings: 'AACEA',
+        file: 'out.css',
+      });
+    });
+  }
 });
 
 test('css-tree and Remix: imports of files inside the package', async (t) => {
