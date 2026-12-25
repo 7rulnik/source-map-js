@@ -2825,7 +2825,7 @@ function encodeSegmentLines(lines) {
     .join(';');
 }
 
-test('BasicSourceMapConsumer sorts a line with a repeated generated column by source and original position', () => {
+test('BasicSourceMapConsumer sorts a line and keeps the order of mappings at a repeated generated column', () => {
   var consumer = new SourceMapConsumer({
     version: 3,
     sources: ['a.js', 'b.js'],
@@ -2852,10 +2852,10 @@ test('BasicSourceMapConsumer sorts a line with a repeated generated column by so
     [
       [1, 2, 0, 2],
       [1, 5, 0, 1],
-      // Same column: by source index, then by original line.
-      [2, 3, 0, 1],
-      [2, 3, 0, 3],
+      // Same column: as in `mappings`.
       [2, 3, 1, 1],
+      [2, 3, 0, 3],
+      [2, 3, 0, 1],
       [2, 7, 0, 1],
     ]
   );
@@ -3719,7 +3719,7 @@ test('lookups follow a sourceRoot reassigned after construction', () => {
   assert.deepStrictEqual(consumer.sources, ['http://x/a.js']);
 });
 
-test('originalPositionFor returns the first of several mappings at the same generated position', () => {
+test('originalPositionFor returns the last of several mappings at the same generated position', () => {
   // Line 1: column 0, then three mappings at column 5 whose original lines
   // are 2, 3 and 4.
   var consumer = new SourceMapConsumer({
@@ -3749,10 +3749,71 @@ test('originalPositionFor returns the first of several mappings at the same gene
   ].forEach(function (query) {
     assert.deepStrictEqual(consumer.originalPositionFor(query), {
       source: 'a.js',
-      line: 2,
+      line: 4,
       column: 0,
       name: null,
     });
+  });
+});
+
+test('originalPositionFor finds a rule that follows one added by a PostCSS plugin', () => {
+  // PostCSS 8.5.35 for `.a{color:red}.b{color:blue}` in a.css, with a plugin
+  // that adds the `.x` rule. The end of `.x` and the start of `.a` are both
+  // mapped at column 9.
+  var css = '.x{top:0}.a{color:red}.b{color:blue}';
+  var map = {
+    version: 3,
+    sources: ['<no source>', 'a.css'],
+    names: [],
+    mappings: 'AAAA,GAAA,MAAA,ACAA,GAAG,SAAS,CAAC,GAAG,UAAU',
+    file: 'b.css',
+  };
+  var copy = SourceMapGenerator.fromSourceMap(new SourceMapConsumer(map));
+  [
+    new SourceMapConsumer(map),
+    new SourceMapConsumer(copy.toJSON()),
+    SourceMapConsumer.fromSourceMap(copy),
+  ].forEach(function (consumer) {
+    assert.deepStrictEqual(
+      consumer.originalPositionFor({ line: 1, column: css.indexOf('.a') }),
+      { source: 'a.css', line: 1, column: 0, name: null }
+    );
+  });
+});
+
+test('originalPositionFor returns the last of several mappings that has an original position', () => {
+  // css-tree 3.2.1 for this CSS in a.css. It maps the end of the first at-rule
+  // after the start of the second one, both at column 23, and that mapping has
+  // no original position.
+  var css = '@media print{.a{top:0}}@media screen{.b{top:0}}';
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.css'],
+    names: [],
+    mappings: 'AAAA,A,aAAa,E,CAAG,OAAO,A,cAAc,E,CAAG,O',
+  });
+  var expected = { source: 'a.css', line: 1, column: 23, name: null };
+  assert.strictEqual(css.lastIndexOf('@media'), 23);
+  [
+    { line: 1, column: 23 },
+    { line: 1, column: 30 },
+    { line: 1, column: 23, bias: SourceMapConsumer.LEAST_UPPER_BOUND },
+  ].forEach(function (needle) {
+    assert.deepStrictEqual(consumer.originalPositionFor(needle), expected);
+  });
+
+  // None of the mappings at column 2 has an original position.
+  consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.css'],
+    names: [],
+    mappings: 'AAAA,E,A,A',
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 2 }), {
+    source: null,
+    line: null,
+    column: null,
+    name: null,
   });
 });
 

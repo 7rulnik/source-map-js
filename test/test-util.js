@@ -496,3 +496,27 @@ test('normalize() leaves plain paths alone and normalizes the rest', () => {
     assert.strictEqual(libUtil.normalize(pair[0]), pair[1], pair[0]);
   });
 });
+
+test('stableSort() sorts from the given index and keeps the order of equal elements', () => {
+  function byKey(a, b) {
+    return a.key - b.key;
+  }
+  // Lengths around the run size of 16 and its multiples, few distinct keys.
+  for (var length = 0; length <= 100; length++) {
+    [0, 1, 5].forEach(function (start) {
+      [1, 3, 1000].forEach(function (keys) {
+        var array = [];
+        for (var i = 0; i < length; i++) {
+          array.push({ key: (i * 7919 + length * 31) % keys, index: i });
+        }
+        var expected = array.slice(0, start).concat(
+          array.slice(start).sort(function (a, b) {
+            return a.key - b.key || a.index - b.index;
+          })
+        );
+        libUtil.stableSort(array, byKey, start);
+        assert.deepEqual(array, expected);
+      });
+    });
+  }
+});

@@ -324,6 +324,9 @@ and an object is returned with the following properties:
 
 - `name`: The original identifier, or null if this information is not available.
 
+If the source map has several mappings at that generated position, the last one
+that has an original position is used.
+
 ```js
 consumer.originalPositionFor({ line: 2, column: 10 });
 // { source: 'foo.coffee',
