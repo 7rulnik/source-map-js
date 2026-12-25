@@ -4829,19 +4829,46 @@ test('a source map URL that is not absolute throws', () => {
   );
 });
 
-test(
-  'generatedPositionFor works with thousands of identical mappings',
-  { todo: 'https://github.com/7rulnik/source-map-js/issues/174' },
-  () => {
-    var consumer = new SourceMapConsumer({
-      version: 3,
-      sources: ['a.js'],
-      names: [],
-      mappings: new Array(12000).fill('AAAA').join(','),
+// https://github.com/7rulnik/source-map-js/issues/174
+test('thousands of identical mappings do not overflow the stack', () => {
+  var count = 12000;
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: new Array(count).fill('AAAA').join(','),
+  };
+  // fromSourceMap() reads the generator's own list, which keeps repeats.
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  for (var i = 0; i < count; i++) {
+    generator.addMapping({
+      generated: { line: 1, column: 0 },
+      original: { line: 1, column: 0 },
+      source: 'a.js',
     });
-    assert.deepStrictEqual(
-      consumer.generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
-      { line: 1, column: 0, lastColumn: null }
-    );
   }
-);
+  var position = { line: 1, column: 0, lastColumn: null };
+  [
+    () => new SourceMapConsumer(map),
+    () => new SourceMapConsumer(inOneSection(map)),
+    () => SourceMapConsumer.fromSourceMap(generator),
+  ].forEach(function (create) {
+    // Each on a new consumer, because the first of these calls sorts.
+    assert.deepStrictEqual(
+      create().generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
+      position
+    );
+    var all = create().allGeneratedPositionsFor({ source: 'a.js', line: 1 });
+    assert.strictEqual(all.length, count);
+    assert.deepStrictEqual(all[count - 1], position);
+    var seen = 0;
+    create().eachMapping(
+      function () {
+        seen++;
+      },
+      null,
+      SourceMapConsumer.ORIGINAL_ORDER
+    );
+    assert.strictEqual(seen, count);
+  });
+});
