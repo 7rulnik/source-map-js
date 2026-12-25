@@ -956,8 +956,10 @@ test('.fromStringWithSourceMap() keeps the code when the map goes past its end',
 test('.fromStringWithSourceMap() uses the same mapping as originalPositionFor() when several share a position', () => {
   function lookups(map, code) {
     var consumer = new SourceMapConsumer(map);
-    return Array.from(code, function (_, column) {
-      return consumer.originalPositionFor({ line: 1, column: column });
+    return code.split('\n').map(function (text, line) {
+      return Array.from(text, function (_, column) {
+        return consumer.originalPositionFor({ line: line + 1, column: column });
+      });
     });
   }
   function check(code, map) {
@@ -980,6 +982,14 @@ test('.fromStringWithSourceMap() uses the same mapping as originalPositionFor() 
     sources: ['a.css'],
     names: [],
     mappings: 'AAAA,YAAY,A,aAAa,C,CAAE,O',
+  });
+
+  // A name, two mappings without a source in a row, and one on the next line.
+  check('ab\ncd', {
+    version: 3,
+    sources: ['a.js'],
+    names: ['n'],
+    mappings: 'AAAAA,A,A;A',
   });
 
   // Up to four mappings at column 2: without a source, from a.js or from b.js.
@@ -1013,4 +1023,57 @@ test('.fromStringWithSourceMap() uses the same mapping as originalPositionFor() 
       check('abcdef', generator.toJSON());
     });
   });
+});
+
+test('.fromStringWithSourceMap() finds a source at the same position when a column is a string', () => {
+  // The typings don't allow a string, but the generator takes it.
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 2 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+  });
+  generator.addMapping({ generated: { line: 1, column: '2' } });
+  var map = SourceNode.fromStringWithSourceMap(
+    'abcd',
+    SourceMapConsumer.fromSourceMap(generator)
+  )
+    .toStringWithSourceMap({ file: 'out.js' })
+    .map.toJSON();
+  assert.equal(
+    new SourceMapConsumer(map).originalPositionFor({ line: 1, column: 2 })
+      .source,
+    'a.js'
+  );
+});
+
+test('.fromStringWithSourceMap() does not apply a mapping to the next section of an index map', () => {
+  // At `b` the second section has no mapping yet, so it has no source.
+  var map = SourceNode.fromStringWithSourceMap(
+    'abc',
+    new SourceMapConsumer({
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA,A' },
+        },
+        {
+          offset: { line: 0, column: 1 },
+          map: { version: 3, sources: ['b.js'], names: [], mappings: 'CAAA' },
+        },
+      ],
+    })
+  )
+    .toStringWithSourceMap({ file: 'out.js' })
+    .map.toJSON();
+  var consumer = new SourceMapConsumer(map);
+  assert.equal(
+    consumer.originalPositionFor({ line: 1, column: 1 }).source,
+    null
+  );
+  assert.equal(
+    consumer.originalPositionFor({ line: 1, column: 2 }).source,
+    'b.js'
+  );
 });
