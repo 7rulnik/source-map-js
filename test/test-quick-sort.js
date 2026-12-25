@@ -37,6 +37,23 @@ test('sorting reverse-sorted array', () => {
   );
 });
 
+test('sorting a long sorted array does not overflow the stack', () => {
+  // A new copy of the module, so that the comparators get every specialized
+  // sort copy and the last one is shared.
+  var freshQuickSort = loadQuickSortWithoutEval().quickSort;
+  var ary = [];
+  for (var i = 0; i < 12000; i++) {
+    ary.push(i);
+  }
+  for (var n = 0; n < 5; n++) {
+    var quickSorted = ary.slice();
+    freshQuickSort(quickSorted, function (a, b) {
+      return a - b;
+    });
+    assert.deepEqual(quickSorted, ary);
+  }
+});
+
 test('sorting unsorted array', () => {
   var ary = [];
   for (var i = 0; i < 10; i++) {

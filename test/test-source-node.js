@@ -819,3 +819,139 @@ test('no-arg constructor', () => {
   node.add('hello');
   assert.equal(node.toString(), 'hello');
 });
+
+test('empty strings are not added as chunks', () => {
+  var node = new SourceNode(null, null, null, ['a', '', 'b']);
+  node.add('');
+  node.add(['', 'c']);
+  assert.equal(node.join('-').toString(), 'a-b-c');
+});
+
+test('.toStringWithSourceMap() maps the switches between code with and without a source', () => {
+  function mappings(chunks) {
+    var seen = [];
+    new SourceMapConsumer(
+      new SourceNode(null, null, null, chunks)
+        .toStringWithSourceMap({ file: 'out.js' })
+        .map.toJSON()
+    ).eachMapping(function (m) {
+      seen.push([m.generatedColumn, m.source]);
+    });
+    return seen;
+  }
+  function mapped(code) {
+    return new SourceNode(1, 0, 'a.js', code);
+  }
+  // Back to the same original position: it's mapped again.
+  assert.deepStrictEqual(mappings([mapped('aa'), 'bb', mapped('cc')]), [
+    [0, 'a.js'],
+    [2, null],
+    [4, 'a.js'],
+  ]);
+  // Several chunks without a source in a row: only the first is mapped.
+  assert.deepStrictEqual(mappings([mapped('aa'), 'bb', 'cc', 'dd']), [
+    [0, 'a.js'],
+    [2, null],
+  ]);
+});
+
+test('.fromStringWithSourceMap() sets content only for the sources that have it', () => {
+  var node = SourceNode.fromStringWithSourceMap(
+    'ab',
+    new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js', 'b.js'],
+      sourcesContent: ['a', null],
+      names: [],
+      mappings: 'AAAA,CCAA',
+    })
+  );
+  var seen = [];
+  node.walkSourceContents(function (source, content) {
+    seen.push([source, content]);
+  });
+  assert.deepStrictEqual(seen, [['a.js', 'a']]);
+});
+
+// The sources and the contents of a map made from one SourceNode for each
+// source, after a round trip through .fromStringWithSourceMap().
+function contentsAfterRoundTrip(contents) {
+  var node = new SourceNode();
+  Object.entries(contents).forEach(function (entry) {
+    node.add(new SourceNode(1, 0, entry[0], 'x'));
+    node.setSourceContent(entry[0], entry[1]);
+  });
+  var out = node.toStringWithSourceMap({ file: 'out.js' });
+  var map = SourceNode.fromStringWithSourceMap(
+    out.code,
+    new SourceMapConsumer(out.map.toJSON())
+  )
+    .toStringWithSourceMap({ file: 'out.js' })
+    .map.toJSON();
+  return [map.sources, map.sourcesContent];
+}
+
+test('a source named $__proto__ keeps its content', () => {
+  assert.deepStrictEqual(contentsAfterRoundTrip({ $__proto__: 'a' }), [
+    ['$__proto__'],
+    ['a'],
+  ]);
+});
+
+test(
+  'a source named __proto__ keeps its content',
+  { todo: 'SourceNode loses it, SourceMapGenerator does not' },
+  () => {
+    // Together with $__proto__, the name that util.toSetString() gives to
+    // __proto__ where it escapes it: neither may get the other's content.
+    assert.deepStrictEqual(
+      contentsAfterRoundTrip({ ['__proto__']: 'a', $__proto__: 'b' }),
+      [
+        ['__proto__', '$__proto__'],
+        ['a', 'b'],
+      ]
+    );
+  }
+);
+
+test('.fromStringWithSourceMap() keeps the code when the map goes past its end', () => {
+  // The map has mappings on lines 1, 5 and twice on line 5: all but the first
+  // are past the end of the code.
+  var node = SourceNode.fromStringWithSourceMap(
+    'x\n',
+    new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: 'AAAA;;;;AACA,CAAC',
+    })
+  );
+  assert.equal(node.toString(), 'x\n');
+});
+
+// [name, code, mappings, the mappings that are left for the code there is].
+[
+  ['one line of code', 'x', 'AAAA;AACA;AACA', 'AAAA'],
+  ['two lines of code', 'x\ny', 'AAAA;AACA;AACA;AACA', 'AAAA;AACA'],
+  ['no code', '', ';AAAA;AACA', ''],
+  ['no code and no sources', '', ';A;A', ''],
+].forEach(function (c) {
+  test(
+    '.fromStringWithSourceMap() adds nothing for lines past the end: ' + c[0],
+    { todo: 'adds the text "undefined"' },
+    () => {
+      var node = SourceNode.fromStringWithSourceMap(
+        c[1],
+        new SourceMapConsumer({
+          version: 3,
+          sources: ['a.js'],
+          names: [],
+          mappings: c[2],
+        })
+      );
+      var out = node.toStringWithSourceMap({ file: 'out.js' });
+      assert.equal(out.code, c[1]);
+      assert.equal(out.map.toJSON().mappings, c[3]);
+    }
+  );
+});
