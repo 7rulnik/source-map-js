@@ -14,14 +14,20 @@
 // per-pair speed ratios with a 95% confidence interval (benchmarks/stats.js).
 // Run with --base HEAD on a clean tree to see the noise floor: every change
 // in that run is noise.
+//
+// With --small it runs the cases for small maps and cold starts instead
+// (benchmarks/small-cases.js). Each case gets two kinds of processes, one for
+// the cold start and one for the maps after it, and every timing they report
+// gets a row of its own.
 
 const { execFileSync, execSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { parseArgs } = require('util');
-const { CASES } = require('./cases');
+const cases = require('./cases');
 const { FIXTURES, ensureFixtures } = require('./fixtures');
+const smallCases = require('./small-cases');
 const {
   runWorker,
   pick,
@@ -34,62 +40,137 @@ const {
 } = require('./runner');
 const { medianWithCI, minValuesForCI } = require('./stats');
 
-const DEFAULT_FIXTURES = ['react.js.map', 'amp.js.map'];
-// A cell is marked faster/slower only when its 95% CI excludes 0 and the
-// change is at least this big. Each cell has a ~2% chance of a CI that
-// excludes 0 by luck, so a 20-cell run would often mark one; an A/A run
-// stayed within ±1.5%.
-const MIN_CHANGE = 0.01;
+// A suite's `workers` are the kinds of processes that measure a case: `args`
+// is what the script gets, and `runs` says which cases it's for (all of them
+// by default).
+//
+// A row is marked faster/slower only when its 95% CI excludes 0 and the change
+// is at least `minChange`. Each row has a 2–5% chance of a CI that excludes 0
+// by luck, so a run would often mark one. In an A/A run, the big maps stayed
+// within ±1.5% and the small ones within ±2%.
+const BIG = {
+  cases: cases.CASES,
+  fixtures: Object.keys(FIXTURES),
+  defaults: {
+    fixtures: ['react.js.map', 'amp.js.map'],
+    runs: 10,
+    time: 500,
+    warmup: 200,
+  },
+  workers: [
+    {
+      script: 'worker.js',
+      args: (side, fixture, { name }) => [
+        'cases',
+        side.lib,
+        fixture,
+        name,
+        String(time),
+        String(warmup),
+      ],
+    },
+  ],
+  minChange: () => 0.01,
+};
+// A cold measurement can't be repeated within its process, so it takes more
+// processes. They're short.
+//
+// The change of a cold start also depends on how it's measured: for the same
+// two versions it moved by 3–11 percentage points between four variants of the
+// worker. The CI can't show that, so only big changes are marked.
+const SMALL = {
+  cases: smallCases.CASES,
+  fixtures: smallCases.FIXTURES,
+  defaults: { fixtures: smallCases.FIXTURES, runs: 30, time: 50, warmup: 50 },
+  workers: [
+    {
+      script: 'small-cold-worker.js',
+      args: (side, fixture, benchCase) => [
+        smallCases.entryPath(side.lib, benchCase),
+        ...(benchCase.inputs
+          ? [benchCase.name, coldInput(fixture, benchCase)]
+          : []),
+      ],
+    },
+    {
+      script: 'small-worker.js',
+      args: (side, fixture, { name }) => [
+        side.lib,
+        fixture,
+        name,
+        String(time),
+        String(warmup),
+      ],
+      runs: (benchCase) => Boolean(benchCase.inputs),
+    },
+  ],
+  minChange: (timing) => (timing === 'cold start' ? 0.1 : 0.02),
+};
 
 const { values: opts } = parseArgs({
   options: {
     base: { type: 'string', default: 'origin/main' },
     head: { type: 'string' },
-    fixtures: { type: 'string', default: DEFAULT_FIXTURES.join(',') },
+    small: { type: 'boolean', default: false },
+    fixtures: { type: 'string' },
     cases: { type: 'string', default: 'all' },
-    runs: { type: 'string', default: '10' },
-    time: { type: 'string', default: '500' },
-    warmup: { type: 'string', default: '200' },
+    runs: { type: 'string' },
+    time: { type: 'string' },
+    warmup: { type: 'string' },
     json: { type: 'string' },
     list: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
   },
 });
 
+const suite = opts.small ? SMALL : BIG;
+const { defaults, minChange } = suite;
+
 if (opts.help) {
   console.log(`Usage: node benchmarks/before-after.js [options]
 
   --base <ref>       baseline commit (default: origin/main)
   --head <ref>       candidate commit (default: the working tree)
-  --fixtures <list>  comma-separated, or "all" (default: ${DEFAULT_FIXTURES.join(',')})
+  --small            small maps and cold starts instead of big maps
+  --fixtures <list>  comma-separated, or "all" (default: ${defaults.fixtures.join(',')})
   --cases <list>     comma-separated, or "all" (default: all)
-  --runs <n>         process pairs per case × fixture (default: 10)
-  --time <ms>        measuring time per process (default: 500)
-  --warmup <ms>      warm-up time per process (default: 200)
+  --runs <n>         process pairs per case × fixture (default: ${defaults.runs})
+  --time <ms>        measuring time per process (default: ${defaults.time})
+  --warmup <ms>      warm-up time per process (default: ${defaults.warmup})
   --json <file>      also write every measurement to <file>
-  --list             list the fixtures and cases`);
+  --list             list the fixtures and cases
+
+The defaults are those of ${opts.small ? 'the --small suite' : 'the main suite; add --small to see the others'}.`);
   process.exit(0);
 }
 
 if (opts.list) {
   console.log('Fixtures:');
-  for (const name of Object.keys(FIXTURES)) {
+  for (const name of suite.fixtures) {
     console.log(
-      `  ${name}${DEFAULT_FIXTURES.includes(name) ? ' (default)' : ''}`
+      `  ${name}${defaults.fixtures.includes(name) ? ' (default)' : ''}`
     );
   }
   console.log('\nCases:');
-  for (const c of CASES) console.log(`  ${c.name.padEnd(16)} ${c.description}`);
+  for (const c of suite.cases) {
+    console.log(`  ${c.name.padEnd(16)} ${c.description}`);
+  }
   process.exit(0);
 }
 
-const fixtures = pick(opts.fixtures, Object.keys(FIXTURES), 'fixture');
-const cases = pick(
+const fixtures = pick(
+  opts.fixtures ?? defaults.fixtures.join(),
+  suite.fixtures,
+  'fixture'
+);
+const caseNames = pick(
   opts.cases,
-  CASES.map((c) => c.name),
+  suite.cases.map((c) => c.name),
   'case'
 );
-const runs = Number(opts.runs);
+const runs = Number(opts.runs ?? defaults.runs);
+const time = Number(opts.time ?? defaults.time);
+const warmup = Number(opts.warmup ?? defaults.warmup);
 if (!(Number.isInteger(runs) && runs >= 1)) {
   console.error('--runs must be a positive whole number');
   process.exit(1);
@@ -161,19 +242,40 @@ function snapshot(ref) {
 
 // --- Measuring --------------------------------------------------------------
 
-function measure(side, fixture, caseName) {
-  return runWorker(
-    'worker.js',
-    ['cases', side.lib, fixture, caseName, opts.time, opts.warmup],
-    `${fixture} ${caseName} on ${side.label}`
+// The file with the input for a cold start: the middle one by size. The driver
+// writes it, so the measured process has only JSON to parse.
+const coldInputs = new Map();
+function coldInput(fixture, benchCase) {
+  const key = `${fixture} ${benchCase.name}`;
+  if (!coldInputs.has(key)) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smjs-bench-'));
+    tempDirs.push(dir);
+    const file = path.join(dir, 'input.json');
+    const inputs = benchCase.inputs(fixture);
+    fs.writeFileSync(file, JSON.stringify(inputs[inputs.length >> 1]));
+    coldInputs.set(key, file);
+  }
+  return coldInputs.get(key);
+}
+
+// Returns { timings, checksum }. A main suite process has one timing.
+function measure(side, { fixture, benchCase, worker }) {
+  const result = runWorker(
+    worker.script,
+    worker.args(side, fixture, benchCase),
+    `${fixture} ${benchCase.name} on ${side.label}`
   );
+  return {
+    timings: result.timings || { '': result.ns },
+    checksum: result.checksum,
+  };
 }
 
 const percent = (ratio) =>
   `${ratio >= 1 ? '+' : ''}${((ratio - 1) * 100).toFixed(1)}%`;
 
 async function main() {
-  await ensureFixtures(fixtures);
+  if (!opts.small) await ensureFixtures(fixtures);
 
   const base = snapshot(opts.base);
   const head = snapshot(opts.head);
@@ -181,16 +283,26 @@ async function main() {
 
   const cells = [];
   for (const fixture of fixtures) {
-    for (const caseName of cases) {
-      cells.push({
-        fixture,
-        case: caseName,
-        base: [],
-        head: [],
-        ratios: [],
-        checksums: { base: new Set(), head: new Set() },
-      });
+    for (const caseName of caseNames) {
+      const benchCase = suite.cases.find((c) => c.name === caseName);
+      if (benchCase.fixtures && !benchCase.fixtures.includes(fixture)) continue;
+      for (const worker of suite.workers) {
+        if (worker.runs && !worker.runs(benchCase)) continue;
+        cells.push({
+          fixture,
+          case: caseName,
+          benchCase,
+          worker,
+          // Timing name → its value in each round, for both sides.
+          timings: {},
+          checksums: { base: new Set(), head: new Set() },
+        });
+      }
     }
+  }
+  if (cells.length === 0) {
+    console.error('None of these cases run on these fixtures.');
+    process.exit(1);
   }
 
   const loadBefore = os.loadavg()[0];
@@ -219,12 +331,14 @@ async function main() {
       for (const sideName of order) {
         status.start(`${cell.fixture} ${cell.case} ${sideName}`);
         const side = sideName === 'base' ? base : head;
-        result[sideName] = measure(side, cell.fixture, cell.case);
+        result[sideName] = measure(side, cell);
         status.done();
       }
-      cell.base.push(result.base.ns);
-      cell.head.push(result.head.ns);
-      cell.ratios.push(result.base.ns / result.head.ns);
+      for (const [name, base] of Object.entries(result.base.timings)) {
+        const timing = (cell.timings[name] ??= { base: [], head: [] });
+        timing.base.push(base);
+        timing.head.push(result.head.timings[name]);
+      }
       cell.checksums.base.add(result.base.checksum);
       cell.checksums.head.add(result.head.checksum);
     }
@@ -241,40 +355,44 @@ async function main() {
       fixture = cell.fixture;
       rows.push([fixture, 'base', 'head', 'change', '95% CI', '']);
     }
-    const ratio = medianWithCI(cell.ratios);
-    const ci =
-      ratio.low === undefined
-        ? 'n/a'
-        : `[${percent(ratio.low)}, ${percent(ratio.high)}]`;
-    let verdict = '';
-    if (ratio.low > 1 && ratio.median >= 1 + MIN_CHANGE) verdict = 'faster';
-    if (ratio.high < 1 && ratio.median <= 1 - MIN_CHANGE) verdict = 'slower';
+    let mark = '';
     const { checksums } = cell;
     if (checksums.base.size > 1 || checksums.head.size > 1) {
-      verdict += ' (!)';
+      mark = ' (!)';
       notes.push(
         `${cell.fixture} ${cell.case}: results vary between processes on the same side.`
       );
     } else if ([...checksums.base][0] !== [...checksums.head][0]) {
-      verdict += ' (!)';
+      mark = ' (!)';
       notes.push(
         `${cell.fixture} ${cell.case}: base and head return different results.`
       );
     }
-    rows.push([
-      `  ${cell.case}`,
-      formatTime(medianWithCI(cell.base).median),
-      formatTime(medianWithCI(cell.head).median),
-      percent(ratio.median),
-      ci,
-      verdict.trim(),
-    ]);
+    for (const [name, { base, head }] of Object.entries(cell.timings)) {
+      const ratio = medianWithCI(base.map((ns, i) => ns / head[i]));
+      const ci =
+        ratio.low === undefined
+          ? 'n/a'
+          : `[${percent(ratio.low)}, ${percent(ratio.high)}]`;
+      const min = minChange(name);
+      let verdict = '';
+      if (ratio.low > 1 && ratio.median >= 1 + min) verdict = 'faster';
+      if (ratio.high < 1 && ratio.median <= 1 - min) verdict = 'slower';
+      rows.push([
+        `  ${cell.case}${name && `, ${name}`}`,
+        formatTime(medianWithCI(base).median),
+        formatTime(medianWithCI(head).median),
+        percent(ratio.median),
+        ci,
+        (verdict + mark).trim(),
+      ]);
+    }
   }
 
   printTable(rows, [0, 5]);
   console.log('');
   console.log(
-    `change: head speed vs base, + is faster. Marked faster/slower when the 95% CI excludes 0 and the change is at least ${MIN_CHANGE * 100}%.`
+    `change: head speed vs base, + is faster. Marked faster/slower when the 95% CI excludes 0 and the change is at least ${minChange() * 100}%${opts.small ? ` (${minChange('cold start') * 100}% for cold starts)` : ''}.`
   );
   for (const note of notes) console.log(`(!) ${note}`);
   console.log(
@@ -291,18 +409,21 @@ async function main() {
           node,
           cpu,
           runs,
-          time: Number(opts.time),
-          warmup: Number(opts.warmup),
-          cells: cells.map((c) => ({
-            fixture: c.fixture,
-            case: c.case,
-            base: c.base,
-            head: c.head,
-            checksums: {
-              base: [...c.checksums.base],
-              head: [...c.checksums.head],
-            },
-          })),
+          time,
+          warmup,
+          cells: cells.flatMap((c) =>
+            Object.entries(c.timings).map(([name, { base, head }]) => ({
+              fixture: c.fixture,
+              case: c.case,
+              ...(name && { timing: name }),
+              base,
+              head,
+              checksums: {
+                base: [...c.checksums.base],
+                head: [...c.checksums.head],
+              },
+            }))
+          ),
         },
         null,
         2
