@@ -58,10 +58,10 @@
 var test = require('node:test');
 var assert = require('node:assert/strict');
 
-var base64VLQ = require('../lib/base64-vlq');
 var SourceMapConsumer = require('../lib/source-map-consumer').SourceMapConsumer;
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
+var encodeVLQ = require('./util').encodeVLQ;
 
 function basicMap(fields) {
   return Object.assign(
@@ -332,27 +332,31 @@ test('current behaviour: a `file` that is not a string is kept (regression lock-
 //    "If value is 0 and sign is -1, return -2^31."
 //    "If value is ≥ 2^31, throw an error."
 //    So a VLQ holds values from -2^31 to 2^31 - 1.
-//
-//    The consumer and the generator don't call lib/base64-vlq.js: they have
-//    their own copies of its code. So each test checks source maps as well.
 // ---------------------------------------------------------------------------
 
 // The spec only defines decoding. An encoder that accepts values outside the
-// range above loses them silently: encode(2^31) is "A", which decodes to 0.
+// range above loses them silently: 2^31 is written as "A", which decodes to 0.
 test(
   'VLQ encode should throw on values outside [-2^31, 2^31 - 1]',
   major(
     'toJSON() and toString() would throw for mappings they write (wrongly) today'
   ),
   () => {
-    assert.throws(() => base64VLQ.encode(Math.pow(2, 31)));
-    assert.throws(() => base64VLQ.encode(-Math.pow(2, 31) - 1));
-    var generator = new SourceMapGenerator();
-    generator.addMapping({
-      generated: { line: 1, column: Math.pow(2, 31) },
+    var max = Math.pow(2, 31) - 1;
+    // Original columns. Each is written as the difference from the previous
+    // one, so the second map has a value of -2^31 - 1.
+    [[max + 1], [max, max + 2, 0]].forEach((columns) => {
+      var generator = new SourceMapGenerator();
+      columns.forEach((column, i) => {
+        generator.addMapping({
+          generated: { line: i + 1, column: 0 },
+          original: { line: 1, column: column },
+          source: 'a.js',
+        });
+      });
+      assert.throws(() => generator.toJSON(), undefined, columns.join());
+      assert.throws(() => generator.toString(), undefined, columns.join());
     });
-    assert.throws(() => generator.toJSON());
-    assert.throws(() => generator.toString());
   }
 );
 
@@ -366,7 +370,6 @@ test(
   () => {
     // 2^32, and 9 continuation digits with a terminator, which encode 2^45.
     ['ggggggE', 'gggggggggB'].forEach((tooBig) => {
-      assert.throws(() => base64VLQ.decode(tooBig, 0, {}), undefined, tooBig);
       assert.throws(
         () => decode(basicMap({ mappings: tooBig })),
         undefined,
@@ -380,9 +383,6 @@ test(
   'VLQ "negative zero" (B) decodes to -2^31',
   major('maps that use B would decode to -2^31 instead of 0'),
   () => {
-    var out = {};
-    base64VLQ.decode('B', 0, out);
-    assert.equal(out.value, -Math.pow(2, 31));
     // A valid map: the original column grows to 2^31 in two steps, and `B`
     // takes it back to 0.
     var mappings = decode(basicMap({ mappings: 'AAA+/////D,CAAC,CAAB' }));
@@ -395,14 +395,8 @@ test(
 
 // Lock in the current result, so that changing it, which changes results for
 // maps that decode today, is a deliberate decision.
-test('current behaviour: VLQ "B" decodes to -0 (regression lock-in)', () => {
-  var message =
-    'When this assertion starts failing, "negative zero" has been changed. ' +
-    'Remove this regression lock-in and un-todo the spec test above.';
-  var out = {};
+test('current behaviour: VLQ "B" decodes to 0 (regression lock-in)', () => {
   ['B', 'hA'].forEach((encoded) => {
-    base64VLQ.decode(encoded, 0, out);
-    assert.ok(Object.is(out.value, -0), message);
     // The second line has it in all five fields.
     assert.deepEqual(
       decode(basicMap({ mappings: 'AAAAA;' + encoded.repeat(5) })),
@@ -410,23 +404,9 @@ test('current behaviour: VLQ "B" decodes to -0 (regression lock-in)', () => {
         [1, 0, 'a.js', 1, 0, 'n'],
         [2, 0, 'a.js', 1, 0, 'n'],
       ],
-      message
+      'When this assertion starts failing, "negative zero" has been changed. ' +
+        'Remove this regression lock-in and un-todo the spec test above.'
     );
-  });
-});
-
-test('VLQ encode/decode round-trips values up to 2^31 - 1', () => {
-  var values = [
-    Math.pow(2, 30),
-    Math.pow(2, 30) + 1,
-    Math.pow(2, 31) - 1,
-    -(Math.pow(2, 31) - 1),
-  ];
-  var out = {};
-  values.forEach((v) => {
-    var encoded = base64VLQ.encode(v);
-    base64VLQ.decode(encoded, 0, out);
-    assert.equal(out.value, v, 'roundtrip failed for ' + v);
   });
 });
 
@@ -655,10 +635,10 @@ function encodeSegmentLines(lines) {
       return segments
         .map(function (s) {
           var out =
-            base64VLQ.encode(s[0] - previousGenerated) +
-            base64VLQ.encode(s[1] - previousSource) +
-            base64VLQ.encode(s[2] - previousLine) +
-            base64VLQ.encode(s[3] - previousColumn);
+            encodeVLQ(s[0] - previousGenerated) +
+            encodeVLQ(s[1] - previousSource) +
+            encodeVLQ(s[2] - previousLine) +
+            encodeVLQ(s[3] - previousColumn);
           previousGenerated = s[0];
           previousSource = s[1];
           previousLine = s[2];

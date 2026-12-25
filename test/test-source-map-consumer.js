@@ -16,7 +16,7 @@ var BasicSourceMapConsumer =
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
 var SourceNode = require('../lib/source-node').SourceNode;
-var base64VLQ = require('../lib/base64-vlq');
+var encodeVLQ = require('./util').encodeVLQ;
 
 // Encode a single generated line whose segments have the given generated
 // columns, in the given (possibly unsorted) order. Segments carry no source.
@@ -25,7 +25,7 @@ function makeUnsortedSingleLineMappings(gens) {
   var prev = 0;
   for (var i = 0; i < gens.length; i++) {
     if (i > 0) out += ',';
-    out += base64VLQ.encode(gens[i] - prev);
+    out += encodeVLQ(gens[i] - prev);
     prev = gens[i];
   }
   return out;
@@ -2810,10 +2810,10 @@ function encodeSegmentLines(lines) {
       return segments
         .map(function (s) {
           var out =
-            base64VLQ.encode(s[0] - previousGenerated) +
-            base64VLQ.encode(s[1] - previousSource) +
-            base64VLQ.encode(s[2] - previousLine) +
-            base64VLQ.encode(s[3] - previousColumn);
+            encodeVLQ(s[0] - previousGenerated) +
+            encodeVLQ(s[1] - previousSource) +
+            encodeVLQ(s[2] - previousLine) +
+            encodeVLQ(s[3] - previousColumn);
           previousGenerated = s[0];
           previousSource = s[1];
           previousLine = s[2];
@@ -2864,16 +2864,8 @@ test('BasicSourceMapConsumer sorts a line with a repeated generated column by so
 test('BasicSourceMapConsumer sorts originalMappings when generated and original orders disagree', () => {
   // Segment 1: genCol=0, srcIdx=0, origLineDelta=10 (→ origLine 11), origCol=0
   // Segment 2: genColDelta=5, srcIdxDelta=0, origLineDelta=-5 (→ origLine 6), origCol=0
-  var seg1 =
-    base64VLQ.encode(0) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(10) +
-    base64VLQ.encode(0);
-  var seg2 =
-    base64VLQ.encode(5) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(-5) +
-    base64VLQ.encode(0);
+  var seg1 = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(10) + encodeVLQ(0);
+  var seg2 = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(-5) + encodeVLQ(0);
   var consumer = new SourceMapConsumer({
     version: 3,
     sources: ['x.js'],
@@ -2893,16 +2885,8 @@ test('BasicSourceMapConsumer sorts originalMappings when generated and original 
 });
 
 test('IndexedSourceMapConsumer sorts per-source originalMappings when bucket is out of order', () => {
-  var seg1 =
-    base64VLQ.encode(0) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(10) +
-    base64VLQ.encode(0);
-  var seg2 =
-    base64VLQ.encode(5) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(-5) +
-    base64VLQ.encode(0);
+  var seg1 = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(10) + encodeVLQ(0);
+  var seg2 = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(-5) + encodeVLQ(0);
   var consumer = new SourceMapConsumer({
     version: 3,
     sections: [
@@ -3724,7 +3708,7 @@ test('a source index past the sources fails only where it is used', () => {
   // pads up to such an index as it always did, so an index too big for an
   // array still throws RangeError on the first lookup; that needs gigabytes,
   // so it isn't tested here.)
-  var mappings = 'AAAA,C' + base64VLQ.encode(100000) + 'AA';
+  var mappings = 'AAAA,C' + encodeVLQ(100000) + 'AA';
   function consumer() {
     return new SourceMapConsumer({
       version: 3,
