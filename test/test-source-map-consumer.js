@@ -2829,7 +2829,7 @@ function encodeSegmentLines(lines) {
     .join(';');
 }
 
-test('BasicSourceMapConsumer sorts a line with a repeated generated column by source and original position', () => {
+test('BasicSourceMapConsumer sorts a line and keeps the order of mappings at a repeated generated column', () => {
   var consumer = new SourceMapConsumer({
     version: 3,
     sources: ['a.js', 'b.js'],
@@ -2856,10 +2856,10 @@ test('BasicSourceMapConsumer sorts a line with a repeated generated column by so
     [
       [1, 2, 0, 2],
       [1, 5, 0, 1],
-      // Same column: by source index, then by original line.
-      [2, 3, 0, 1],
-      [2, 3, 0, 3],
+      // Same column: as in `mappings`.
       [2, 3, 1, 1],
+      [2, 3, 0, 3],
+      [2, 3, 0, 1],
       [2, 7, 0, 1],
     ]
   );
@@ -3794,7 +3794,7 @@ test('lookups follow a sourceRoot reassigned after construction', () => {
   assert.deepStrictEqual(consumer.sources, ['http://x/a.js']);
 });
 
-test('originalPositionFor returns the first of several mappings at the same generated position', () => {
+test('originalPositionFor returns the last of several mappings at the same generated position', () => {
   // Line 1: column 0, then three mappings at column 5 whose original lines
   // are 2, 3 and 4.
   var consumer = new SourceMapConsumer({
@@ -3824,9 +3824,161 @@ test('originalPositionFor returns the first of several mappings at the same gene
   ].forEach(function (query) {
     assert.deepStrictEqual(consumer.originalPositionFor(query), {
       source: 'a.js',
-      line: 2,
+      line: 4,
       column: 0,
       name: null,
+    });
+  });
+});
+
+test('originalPositionFor finds a rule that follows one added by a PostCSS plugin', () => {
+  // PostCSS 8.5.35 for `.a{color:red}.b{color:blue}` in a.css, with a plugin
+  // that adds the `.x` rule. The end of `.x` and the start of `.a` are both
+  // mapped at column 9.
+  var css = '.x{top:0}.a{color:red}.b{color:blue}';
+  var map = {
+    version: 3,
+    sources: ['<no source>', 'a.css'],
+    names: [],
+    mappings: 'AAAA,GAAA,MAAA,ACAA,GAAG,SAAS,CAAC,GAAG,UAAU',
+    file: 'b.css',
+  };
+  var copy = SourceMapGenerator.fromSourceMap(new SourceMapConsumer(map));
+  [
+    new SourceMapConsumer(map),
+    new SourceMapConsumer(copy.toJSON()),
+    SourceMapConsumer.fromSourceMap(copy),
+  ].forEach(function (consumer) {
+    assert.deepStrictEqual(
+      consumer.originalPositionFor({ line: 1, column: css.indexOf('.a') }),
+      { source: 'a.css', line: 1, column: 0, name: null }
+    );
+  });
+});
+
+test('originalPositionFor returns the last of several mappings that has an original position', () => {
+  // css-tree 3.2.1 for this CSS in a.css. It maps the end of the first at-rule
+  // after the start of the second one, both at column 23, and that mapping has
+  // no original position.
+  var css = '@media print{.a{top:0}}@media screen{.b{top:0}}';
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.css'],
+    names: [],
+    mappings: 'AAAA,A,aAAa,E,CAAG,OAAO,A,cAAc,E,CAAG,O',
+  });
+  var expected = { source: 'a.css', line: 1, column: 23, name: null };
+  assert.strictEqual(css.lastIndexOf('@media'), 23);
+  [
+    { line: 1, column: 23 },
+    { line: 1, column: 30 },
+    { line: 1, column: 23, bias: SourceMapConsumer.LEAST_UPPER_BOUND },
+  ].forEach(function (needle) {
+    assert.deepStrictEqual(consumer.originalPositionFor(needle), expected);
+  });
+
+  // None of the mappings at column 2 has an original position.
+  consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.css'],
+    names: [],
+    mappings: 'AAAA,E,A,A',
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 2 }), {
+    source: null,
+    line: null,
+    column: null,
+    name: null,
+  });
+});
+
+test('originalPositionFor skips a mapping with a source index outside the sources for another one at the same position', () => {
+  var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+  function lookups(mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: mappings,
+    });
+    return [
+      { line: 1, column: 2 },
+      { line: 1, column: 3 },
+      { line: 1, column: 0, bias: LUB },
+    ].map(function (needle) {
+      return consumer.originalPositionFor(needle);
+    });
+  }
+  var expected = { source: 'a.js', line: 1, column: 0, name: null };
+  // Source index 0, then 1, with one source. In the second map a mapping
+  // without a source follows.
+  ['EAAA,ACAA', 'EAAA,ACAA,A'].forEach(function (mappings) {
+    assert.deepStrictEqual(lookups(mappings), [expected, expected, expected]);
+  });
+  // With no other mapping at the position, the lookup throws as before.
+  ['ECAA', 'E,ACAA'].forEach(function (mappings) {
+    assert.throws(() => lookups(mappings), {
+      message: 'No element indexed by 1',
+    });
+  });
+
+  // applySourceMap() looks positions up the same way.
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 0 },
+    original: { line: 1, column: 2 },
+    source: 'mid.js',
+  });
+  generator.applySourceMap(
+    new SourceMapConsumer({
+      version: 3,
+      file: 'mid.js',
+      sources: ['a.js'],
+      names: [],
+      mappings: 'EAAA,ACAA',
+    })
+  );
+  assert.deepStrictEqual(generator.toJSON().sources, ['a.js']);
+});
+
+test('originalPositionFor returns no name for a name index outside the names', () => {
+  // The name indices are 1 and -1, with one name.
+  ['AAAAC', 'AAAAD', 'AAAAA,AAAAC'].forEach(function (mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: ['n'],
+      mappings: mappings,
+    });
+    assert.deepStrictEqual(
+      consumer.originalPositionFor({ line: 1, column: 0 }),
+      { source: 'a.js', line: 1, column: 0, name: null }
+    );
+  });
+});
+
+test('originalPositionFor finds a tied mapping with a source when a column is a string', () => {
+  // The typings don't allow a string, but the generator takes it, and it has
+  // to give the same answer with and without going through JSON.
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 2 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+  });
+  generator.addMapping({ generated: { line: 1, column: '2' } });
+  [
+    SourceMapConsumer.fromSourceMap(generator),
+    new SourceMapConsumer(generator.toJSON()),
+  ].forEach(function (consumer) {
+    [
+      SourceMapConsumer.GREATEST_LOWER_BOUND,
+      SourceMapConsumer.LEAST_UPPER_BOUND,
+    ].forEach(function (bias) {
+      assert.deepStrictEqual(
+        consumer.originalPositionFor({ line: 1, column: 2, bias: bias }),
+        { source: 'a.js', line: 1, column: 0, name: null }
+      );
     });
   });
 });
@@ -3856,7 +4008,7 @@ test('lookups that walk along lines, back and forth, match lookups on fresh cons
     { line: 1, column: 9 },
     { line: 1, column: 3 }, // back on the same line
     { line: 2, column: 0 },
-    { line: 2, column: 6 }, // two mappings here: the first one wins
+    { line: 2, column: 6 }, // two mappings here: the last one wins
     { line: 2, column: 7 },
     { line: 3, column: 9 },
     { line: 1, column: 3 }, // back to an earlier line

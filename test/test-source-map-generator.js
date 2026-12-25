@@ -882,6 +882,44 @@ test('sorting with duplicate generated mappings', () => {
   });
 });
 
+test('mappings at the same generated position keep the order they were added in', () => {
+  // [generated line, generated column, original line]. The mappings on line 1
+  // come last, so the generator has to sort.
+  var added = [
+    [2, 4, 3],
+    [2, 4, 1],
+    [2, 4, 2],
+    [1, 0, 9],
+    [1, 0, 8],
+  ];
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  added.forEach(function (m) {
+    generator.addMapping({
+      generated: { line: m[0], column: m[1] },
+      original: { line: m[2], column: 0 },
+      source: 'a.js',
+    });
+  });
+  var expected = added.slice(3).concat(added.slice(0, 3));
+
+  var consumer = new SourceMapConsumer(generator.toJSON());
+  var copy = SourceMapGenerator.fromSourceMap(consumer);
+  [
+    consumer,
+    SourceMapConsumer.fromSourceMap(generator),
+    new SourceMapConsumer(copy.toJSON()),
+    SourceMapConsumer.fromSourceMap(copy),
+  ].forEach(function (each) {
+    var seen = [];
+    each.eachMapping(function (m) {
+      seen.push([m.generatedLine, m.generatedColumn, m.originalLine]);
+    });
+    assert.deepEqual(seen, expected);
+    assert.equal(each.originalPositionFor({ line: 1, column: 0 }).line, 8);
+    assert.equal(each.originalPositionFor({ line: 2, column: 4 }).line, 2);
+  });
+});
+
 test('ignore duplicate mappings.', () => {
   var init = { file: 'min.js', sourceRoot: '/the/root' };
   var map1, map2;

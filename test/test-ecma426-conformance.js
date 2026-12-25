@@ -22,13 +22,12 @@
  *
  * - `todo`: a gap. It fails today without failing the run. Drop `todo` once
  *   the library is fixed. A todo made with `major()` waits for a major
- *   release, because the fix would change results that callers depend on
- *   for valid source maps, make maps that load today throw, or take away
- *   leniency that tools rely on: numbers read as strings, or a map with one
- *   stray comma keeping its mappings. Its reason says which, and the test
- *   runner prints it next to the test. The other todos add no throws, and
- *   change only results for invalid maps or results nothing promised, such
- *   as the order of mappings at the same generated position.
+ *   release, because the fix would break what the README, the typings or the
+ *   changelog promise, make maps that load today throw, or take away
+ *   leniency that tools rely on: numbers read as strings, or a map with
+ *   one stray comma keeping its mappings. Its reason says which, and the test
+ *   runner prints it next to the test. A result that nothing promised can
+ *   change in a patch, as the order of mappings at one position did.
  * - guard: already conformant, kept to catch regressions.
  * - lock-in: pins current non-conformant behaviour, so that fixing a gap
  *   fails a test as a reminder to drop the matching `todo`.
@@ -299,9 +298,9 @@ test('a `sourcesContent` entry that is not a string or null becomes null', () =>
 
 test(
   'a `file` that is not a string becomes null',
-  major(
-    'applySourceMap() without a source file would throw for such a map, where it runs today'
-  ),
+  {
+    todo: 'applySourceMap() without a source file would throw for such a map, as the README says it does when there is no `file`',
+  },
   () => {
     assertThrowsOr(
       () => new SourceMapConsumer(basicMap({ file: 42 })).file,
@@ -311,14 +310,14 @@ test(
 );
 
 // Lock in the current result for a non-string `file`. Reading it as null, as
-// the spec does, makes applySourceMap() without a source file throw for maps
-// that work today, so it waits for a major release.
+// the spec does, makes applySourceMap() without a source file throw for such
+// maps. Today that call returns, but maps nothing.
 test('current behaviour: a `file` that is not a string is kept (regression lock-in)', () => {
   var consumer = new SourceMapConsumer(basicMap({ file: 42 }));
   var message =
     'A non-string file is no longer kept. Reading it as null makes ' +
-    'applySourceMap() without a source file throw, so it needs a major ' +
-    'release. Then remove this lock-in and the major() above.';
+    'applySourceMap() without a source file throw: say so in the changeset. ' +
+    'Then remove this lock-in and the todo above.';
   assert.equal(consumer.file, 42, message);
   assert.doesNotThrow(
     () => new SourceMapGenerator({ file: 'out.js' }).applySourceMap(consumer),
@@ -381,7 +380,9 @@ test(
 
 test(
   'VLQ "negative zero" (B) decodes to -2^31',
-  major('maps that use B would decode to -2^31 instead of 0'),
+  {
+    todo: 'as a source or name index, -2^31 has to be dropped, or lookups would throw',
+  },
   () => {
     // A valid map: the original column grows to 2^31 in two steps, and `B`
     // takes it back to 0.
@@ -619,8 +620,7 @@ test('a name index outside `names` drops the name', () => {
 //    `mappings`. That's valid, and GetOriginalPositions returns all of them
 //    in that order: https://tc39.es/ecma426/#sec-GetOriginalPositions. An
 //    index map appends each section's mappings in section order:
-//    https://tc39.es/ecma426/#sec-DecodeIndexSourceMap. The library orders
-//    such mappings by source index, original line, original column and name.
+//    https://tc39.es/ecma426/#sec-DecodeIndexSourceMap.
 // ---------------------------------------------------------------------------
 
 // Encodes lines of [generated column, source, original line, original column]
@@ -650,9 +650,8 @@ function encodeSegmentLines(lines) {
     .join(';');
 }
 
-// Each line puts mappings at the same position in the opposite order to the
-// library's: source b.js before a.js, then a later original line before an
-// earlier one.
+// Each line puts mappings at the same position out of their original order:
+// source b.js before a.js, then a later original line before an earlier one.
 var tiedMappings = basicMap({
   sources: ['a.js', 'b.js'],
   names: [],
@@ -672,109 +671,112 @@ var tiedMappings = basicMap({
   ]),
 });
 
-test(
-  'mappings at the same generated position keep their order',
-  { todo: true },
-  () => {
-    assert.deepEqual(decode(tiedMappings), [
-      [1, 0, 'b.js', 1, 0, null],
-      [1, 0, 'a.js', 3, 0, null],
-      [1, 0, 'a.js', 1, 0, null],
-      [2, 2, 'b.js', 1, 0, null],
-      [2, 2, 'a.js', 1, 0, null],
-      [2, 4, 'a.js', 1, 0, null],
-    ]);
-  }
-);
+test('mappings at the same generated position keep their order', () => {
+  assert.deepEqual(decode(tiedMappings), [
+    [1, 0, 'b.js', 1, 0, null],
+    [1, 0, 'a.js', 3, 0, null],
+    [1, 0, 'a.js', 1, 0, null],
+    [2, 2, 'b.js', 1, 0, null],
+    [2, 2, 'a.js', 1, 0, null],
+    [2, 4, 'a.js', 1, 0, null],
+  ]);
+});
 
-// The library sorts a line of 20 or more mappings another way.
-test(
-  'mappings at the same generated position keep their order on a long line',
-  { todo: true },
-  () => {
-    var segments = [];
-    var expected = [];
-    for (var column = 0; column < 15; column++) {
-      segments.unshift([column, 1, column, 0], [column, 0, column, 0]);
-      expected.push(
-        [1, column, 'b.js', column + 1, 0, null],
-        [1, column, 'a.js', column + 1, 0, null]
-      );
-    }
-    var map = basicMap({
+// Long enough for the sort to merge runs.
+test('mappings at the same generated position keep their order on a long line', () => {
+  var segments = [];
+  var expected = [];
+  for (var column = 0; column < 15; column++) {
+    segments.unshift([column, 1, column, 0], [column, 0, column, 0]);
+    expected.push(
+      [1, column, 'b.js', column + 1, 0, null],
+      [1, column, 'a.js', column + 1, 0, null]
+    );
+  }
+  var map = basicMap({
+    sources: ['a.js', 'b.js'],
+    names: [],
+    mappings: encodeSegmentLines([segments]),
+  });
+  assert.deepEqual(decode(map), expected);
+});
+
+// originalPositionFor() returns one original position, and the spec doesn't say
+// which of the ones GetOriginalPositions returns. The last one is the useful
+// one: generators map the end of one piece of code and then the start of the
+// next, at the same place. For `.a` in `.x{top:0}.a{color:red}`, where a plugin
+// added the `.x` rule, PostCSS writes `<no source>` and then `a.css`.
+test('originalPositionFor() returns the last mapping at the position', () => {
+  // Sorted by original position, the last mapping would be neither the first
+  // nor the last one, so the test needs both the order and the choice.
+  var consumer = new SourceMapConsumer(
+    basicMap({
       sources: ['a.js', 'b.js'],
       names: [],
-      mappings: encodeSegmentLines([segments]),
-    });
-    assert.deepEqual(decode(map), expected);
-  }
-);
-
-// originalPositionFor() returns one original position: the first of the
-// ones GetOriginalPositions returns.
-test(
-  'originalPositionFor() returns the first mapping at the position',
-  { todo: true },
-  () => {
-    var consumer = new SourceMapConsumer(tiedMappings);
-    var expected = { source: 'b.js', line: 1, column: 0, name: null };
+      mappings: encodeSegmentLines([
+        // Columns already in order.
+        [
+          [0, 0, 1, 0],
+          [0, 1, 0, 0],
+          [0, 0, 2, 0],
+        ],
+        // Columns out of order.
+        [
+          [4, 0, 0, 0],
+          [2, 0, 1, 0],
+          [2, 1, 0, 0],
+          [2, 0, 2, 0],
+        ],
+      ]),
+    })
+  );
+  var LUB = SourceMapConsumer.LEAST_UPPER_BOUND;
+  [
+    { line: 1, column: 0 },
+    { line: 1, column: 0, bias: LUB },
+    { line: 1, column: 7 },
+    { line: 2, column: 2 },
+    { line: 2, column: 3 },
+    { line: 2, column: 1, bias: LUB },
+  ].forEach((needle) => {
     assert.deepEqual(
-      consumer.originalPositionFor({ line: 1, column: 0 }),
-      expected
+      consumer.originalPositionFor(needle),
+      { source: 'a.js', line: 3, column: 0, name: null },
+      JSON.stringify(needle)
     );
-    assert.deepEqual(
-      consumer.originalPositionFor({ line: 2, column: 2 }),
-      expected
-    );
-    assert.deepEqual(
-      consumer.originalPositionFor({ line: 2, column: 3 }),
-      expected
-    );
-    assert.deepEqual(
-      consumer.originalPositionFor({
-        line: 2,
-        column: 1,
-        bias: SourceMapConsumer.LEAST_UPPER_BOUND,
-      }),
-      expected
-    );
-  }
-);
+  });
+});
 
 // The second section starts at the first section's last mapping, which the
 // spec allows: only a section that starts before it is an error.
-test(
-  'an index map keeps the order of its sections and of their mappings',
-  { todo: true },
-  () => {
-    var map = indexMap([
-      {
-        offset: { line: 0, column: 0 },
-        map: basicMap({
-          names: [],
-          mappings: encodeSegmentLines([[[5, 0, 5, 0]]]),
-        }),
-      },
-      {
-        offset: { line: 0, column: 5 },
-        map: basicMap({
-          names: [],
-          mappings: encodeSegmentLines([
-            [
-              [0, 0, 3, 0],
-              [0, 0, 1, 0],
-            ],
-          ]),
-        }),
-      },
-    ]);
-    assert.deepEqual(decode(map), [
-      [1, 5, 'a.js', 6, 0, null],
-      [1, 5, 'a.js', 4, 0, null],
-      [1, 5, 'a.js', 2, 0, null],
-    ]);
-  }
-);
+test('an index map keeps the order of its sections and of their mappings', () => {
+  var map = indexMap([
+    {
+      offset: { line: 0, column: 0 },
+      map: basicMap({
+        names: [],
+        mappings: encodeSegmentLines([[[5, 0, 5, 0]]]),
+      }),
+    },
+    {
+      offset: { line: 0, column: 5 },
+      map: basicMap({
+        names: [],
+        mappings: encodeSegmentLines([
+          [
+            [0, 0, 3, 0],
+            [0, 0, 1, 0],
+          ],
+        ]),
+      }),
+    },
+  ]);
+  assert.deepEqual(decode(map), [
+    [1, 5, 'a.js', 6, 0, null],
+    [1, 5, 'a.js', 4, 0, null],
+    [1, 5, 'a.js', 2, 0, null],
+  ]);
+});
 
 // ---------------------------------------------------------------------------
 // 8. Resolving sources
@@ -799,9 +801,9 @@ test('sources are joined to `sourceRoot` and resolved against the map URL', () =
 
 test(
   'URL parsing keeps "//" inside a source path',
-  major(
-    '`sources` and originalPositionFor().source would change for valid maps, and callers look sources up by those strings'
-  ),
+  {
+    todo: 'lookups by the string `sources` has today, with one slash, have to keep working',
+  },
   () => {
     function resolve(source) {
       return new SourceMapConsumer(basicMap({ sources: [source] }), MAP_URL)
