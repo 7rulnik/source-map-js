@@ -5146,3 +5146,101 @@ test('indexed lookups do not read a broken section that starts after the positio
     consumer.originalPositionFor({ line: 1, column: 2 });
   }, /Invalid base64 digit/);
 });
+
+test('indexed lookups accept a line and a column given as strings', () => {
+  // For example, taken from a stack trace with a regular expression.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      section(0, 0, ['a.js'], 'AAAA,EAAE;AACA'),
+      section(2, 5, ['b.js'], 'AAAA,EAAE'),
+    ],
+  });
+  [
+    [1, 2, 'a.js'],
+    [2, 9, 'a.js'],
+    [3, 7, 'b.js'],
+  ].forEach(function (position) {
+    [
+      SourceMapConsumer.GREATEST_LOWER_BOUND,
+      SourceMapConsumer.LEAST_UPPER_BOUND,
+    ].forEach(function (bias) {
+      var expected = consumer.originalPositionFor({
+        line: position[0],
+        column: position[1],
+        bias: bias,
+      });
+      if (bias === SourceMapConsumer.GREATEST_LOWER_BOUND) {
+        assert.equal(expected.source, position[2]);
+      }
+      assert.deepStrictEqual(
+        consumer.originalPositionFor({
+          line: String(position[0]),
+          column: String(position[1]),
+          bias: bias,
+        }),
+        expected
+      );
+    });
+  });
+});
+
+test('a broken section does not break indexed lookups in the next one', () => {
+  // The lookup is before the first mapping of b.js, so it also checks whether
+  // a.js has a mapping there.
+  [
+    // Not a VLQ.
+    section(0, 0, ['a.js'], '!'),
+    // There is no source 1.
+    section(0, 0, ['a.js'], 'ACAA'),
+  ].forEach(function (broken) {
+    [
+      broken,
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sections: [broken] },
+      },
+    ].forEach(function (first) {
+      var consumer = new SourceMapConsumer({
+        version: 3,
+        sections: [first, section(0, 5, ['b.js'], 'EAAA')],
+      });
+      assert.equal(
+        consumer.originalPositionFor({ line: 1, column: 5 }).source,
+        null
+      );
+      assert.equal(
+        consumer.originalPositionFor({ line: 1, column: 7 }).source,
+        'b.js'
+      );
+      // A lookup in the broken section still throws.
+      assert.throws(function () {
+        consumer.originalPositionFor({ line: 1, column: 4 });
+      });
+    });
+  });
+});
+
+test('indexed lookups do not look for an answer past a broken section', () => {
+  // The code before the first mapping of c.js can belong to b.js, so a.js would
+  // be a wrong answer. That's the same when a.js and b.js are in an index map
+  // of their own.
+  var a = section(0, 0, ['a.js'], 'AAAA');
+  var b = section(0, 2, ['b.js'], '!');
+  var c = section(0, 5, ['c.js'], 'EAAA');
+  [
+    [a, b, c],
+    [
+      { offset: { line: 0, column: 0 }, map: { version: 3, sections: [a, b] } },
+      c,
+    ],
+  ].forEach(function (sections) {
+    assert.equal(
+      new SourceMapConsumer({
+        version: 3,
+        sections: sections,
+      }).originalPositionFor({ line: 1, column: 5 }).source,
+      null
+    );
+  });
+});
