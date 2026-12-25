@@ -74,6 +74,73 @@ what the change touches.
 For stable numbers, plug the laptop in, and don't run anything else heavy at
 the same time, including another benchmark.
 
+### Small maps and cold starts
+
+The fixtures above are big, and every case is timed after a warm-up. Build
+tools are different: PostCSS and Vue's compiler make one or a few small maps
+per file, in a process that may have just started. `pnpm bench --small` covers
+that:
+
+```sh
+pnpm bench --small                             # working tree vs origin/main
+pnpm bench --small --head HEAD --cases build   # the other options work too
+pnpm bench --small --fixtures load             # only the time require() takes
+pnpm bench --small --list
+```
+
+Each case (`small-cases.js`) does one job for one map, the way PostCSS,
+css-tree or Vue's compiler does it, and is timed three ways:
+
+- `cold start`: `require()` plus the first map, in a new process that loads
+  nothing else (`small-cold-worker.js`).
+- `next 300`: the time per map for the 300 maps after the first one, while V8
+  is still optimizing the code (`small-worker.js`). This is closest to a build
+  of a few hundred files.
+- `warm`: the time per map after a warm-up, like the main suite.
+
+A change can be faster on `warm` and slower on the other two: more code, or
+code that needs more setup per map, costs time before it pays off.
+
+The `load` rows are the time of `require()` alone, for the main entry and for
+`lib/source-map-generator.js`, the only file css-tree loads.
+
+How to read the results:
+
+- **A cold start is marked only from 10%.** It's a convention, not a
+  measurement of the noise. The change depends on what else the process does:
+  for the same two versions it moved by 3–11 percentage points between four
+  variants of the worker, and a confidence interval can't show that. If a
+  decision depends on a cold start, check it with a script of your own. There
+  is no row for the first map without `require()`, because that moved by up to
+  30 points.
+- **The other rows are marked from 2%.** Run a row that is just over the
+  threshold again on its own. There are about 30 rows, so one or two can have
+  an interval that excludes 0 by luck.
+- **A row without a mark doesn't mean that nothing changed**, only that this run
+  can't tell.
+- **A tool's own time isn't included**, and neither is the time to serialize
+  the content of the sources, which is replaced with a short string. The
+  change in a real build is smaller.
+
+The cold timings can't be repeated within a process, so each case gets 30 pairs
+of processes instead of 10. The whole run takes under two minutes on an Apple
+M4 Max, where comparing `main` with itself gave confidence intervals of about
+±1–3%.
+
+The maps in `small-maps/` are real ones, 30 per tool, spread evenly over the
+sizes each tool produced:
+
+|                 | Made by                                             | From                                                                           | Mappings                                                  |
+| --------------- | --------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `postcss.json`  | PostCSS 8.5.35 with one empty plugin                | 112 CSS files of antd-mobile 5.43.0 and vitepress 1.6.4                        | 4–658, median 78                                          |
+| `css-tree.json` | css-tree 3.2.1, `generate()` with `sourceMap: true` | the same CSS files                                                             | 4–760, median 80                                          |
+| `vue.json`      | Vue 3.5.48, `parse()` and `compileTemplate()`       | 398 `.vue` files of @nuxt/ui 4.13.3, vitepress 1.6.4 and @slidev/client 53.5.2 | templates 4–1,172, median 69; blocks 18–6,005, median 399 |
+
+`vue.json` has three maps per file: `block` is the template block's map from
+`parse()`, `template` is the map of the compiled template, and `merged` is what
+Vue makes of the two. All of these packages are MIT-licensed. The maps have no
+`sourcesContent`, and their paths are cut down to file names.
+
 ## Comparison
 
 `pnpm bench:compare` runs the same work on several source map libraries and
@@ -150,7 +217,9 @@ Six real-world source maps, from 45 KB (`react.js.map`) to 45 MB
 ## Adding a case
 
 Before/after cases live in `cases.js`, comparison cases in `compare-cases.js`.
-Each one has a `setup(lib, fixture)` that returns `{ run, checksum }`:
+Cases for small maps are described at the top of `small-cases.js`, and their
+timed part is in `small-jobs.js`. Each of the others has a
+`setup(lib, fixture)` that returns `{ run, checksum }`:
 
 - `setup` does everything that shouldn't be timed.
 - `run()` is one timed unit of work. It returns a number derived from the
