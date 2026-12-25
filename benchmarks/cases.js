@@ -24,6 +24,7 @@ const {
   hasSource,
   pickOriginalLines,
   addMappingArgs,
+  synthesizeCode,
 } = require('./helpers');
 
 const QUERIES = 10000;
@@ -368,6 +369,52 @@ const CASES = [
         },
         checksum() {
           return hashString(0, apply().toString());
+        },
+      };
+    },
+  },
+  {
+    name: 'sourcenode-from-map',
+    description:
+      'SourceNode.fromStringWithSourceMap(code, smc, relativePath) of a parsed consumer',
+    setup(lib, fixture) {
+      const { SourceNode } = lib;
+      const smc = parsedConsumer(lib, fixture);
+      const code = synthesizeCode(fixture.lines);
+      return {
+        run() {
+          const node = SourceNode.fromStringWithSourceMap(code, smc, 'maps');
+          keep = node;
+          return node.children.length;
+        },
+        checksum() {
+          const node = SourceNode.fromStringWithSourceMap(code, smc, 'maps');
+          const h = hashString(0, node.toString());
+          return hashString(
+            h,
+            node.toStringWithSourceMap({ file: 'out.js' }).map.toString()
+          );
+        },
+      };
+    },
+  },
+  {
+    name: 'sourcenode-to-map',
+    description:
+      'SourceNode#toStringWithSourceMap() of a node built from a parsed consumer',
+    setup(lib, fixture) {
+      const { SourceNode } = lib;
+      const smc = parsedConsumer(lib, fixture);
+      const code = synthesizeCode(fixture.lines);
+      const node = SourceNode.fromStringWithSourceMap(code, smc);
+      return {
+        run() {
+          const res = node.toStringWithSourceMap({ file: 'out.js' });
+          return res.code.length + res.map.toString().length;
+        },
+        checksum() {
+          const res = node.toStringWithSourceMap({ file: 'out.js' });
+          return hashString(hashString(0, res.code), res.map.toString());
         },
       };
     },

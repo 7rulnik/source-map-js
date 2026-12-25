@@ -121,6 +121,31 @@ function addMappingArgs(fixture) {
   return args;
 }
 
+let codeTemplate = 'var a0=b1(c2,d3)+e4;f5=g6(h7,i8)-j9;';
+
+// Deterministic flat JS-like generated code matching `lines` (exact line count
+// and enough columns on every mapped line to cover all segment columns).
+function synthesizeCode(lines) {
+  const outLines = new Array(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const segs = lines[i];
+    if (segs.length === 0) {
+      outLines[i] = '';
+      continue;
+    }
+    let maxCol = 0;
+    for (let j = 0; j < segs.length; j++) {
+      if (segs[j][0] > maxCol) maxCol = segs[j][0];
+    }
+    const len = maxCol + 4;
+    while (codeTemplate.length < len) {
+      codeTemplate += codeTemplate;
+    }
+    outLines[i] = codeTemplate.slice(0, len);
+  }
+  return Buffer.from(outLines.join('\n'), 'utf8').toString('utf8');
+}
+
 module.exports = {
   random,
   mix,
@@ -131,4 +156,5 @@ module.exports = {
   hasSource,
   pickOriginalLines,
   addMappingArgs,
+  synthesizeCode,
 };
