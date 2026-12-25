@@ -16,7 +16,7 @@ var BasicSourceMapConsumer =
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
 var SourceNode = require('../lib/source-node').SourceNode;
-var base64VLQ = require('../lib/base64-vlq');
+var encodeVLQ = require('./util').encodeVLQ;
 
 // Encode a single generated line whose segments have the given generated
 // columns, in the given (possibly unsorted) order. Segments carry no source.
@@ -25,7 +25,7 @@ function makeUnsortedSingleLineMappings(gens) {
   var prev = 0;
   for (var i = 0; i < gens.length; i++) {
     if (i > 0) out += ',';
-    out += base64VLQ.encode(gens[i] - prev);
+    out += encodeVLQ(gens[i] - prev);
     prev = gens[i];
   }
   return out;
@@ -767,18 +767,22 @@ test('eachMapping for indexed source maps', () => {
 
 // Every mapping as
 // [generatedLine, generatedColumn, source, originalLine, originalColumn, name].
-function mappingsOf(map) {
+function mappingsOf(map, order) {
   var mappings = [];
-  new SourceMapConsumer(map).eachMapping(function (m) {
-    mappings.push([
-      m.generatedLine,
-      m.generatedColumn,
-      m.source,
-      m.originalLine,
-      m.originalColumn,
-      m.name,
-    ]);
-  });
+  new SourceMapConsumer(map).eachMapping(
+    function (m) {
+      mappings.push([
+        m.generatedLine,
+        m.generatedColumn,
+        m.source,
+        m.originalLine,
+        m.originalColumn,
+        m.name,
+      ]);
+    },
+    null,
+    order
+  );
   return mappings;
 }
 
@@ -2810,10 +2814,10 @@ function encodeSegmentLines(lines) {
       return segments
         .map(function (s) {
           var out =
-            base64VLQ.encode(s[0] - previousGenerated) +
-            base64VLQ.encode(s[1] - previousSource) +
-            base64VLQ.encode(s[2] - previousLine) +
-            base64VLQ.encode(s[3] - previousColumn);
+            encodeVLQ(s[0] - previousGenerated) +
+            encodeVLQ(s[1] - previousSource) +
+            encodeVLQ(s[2] - previousLine) +
+            encodeVLQ(s[3] - previousColumn);
           previousGenerated = s[0];
           previousSource = s[1];
           previousLine = s[2];
@@ -2864,16 +2868,8 @@ test('BasicSourceMapConsumer sorts a line and keeps the order of mappings at a r
 test('BasicSourceMapConsumer sorts originalMappings when generated and original orders disagree', () => {
   // Segment 1: genCol=0, srcIdx=0, origLineDelta=10 (→ origLine 11), origCol=0
   // Segment 2: genColDelta=5, srcIdxDelta=0, origLineDelta=-5 (→ origLine 6), origCol=0
-  var seg1 =
-    base64VLQ.encode(0) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(10) +
-    base64VLQ.encode(0);
-  var seg2 =
-    base64VLQ.encode(5) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(-5) +
-    base64VLQ.encode(0);
+  var seg1 = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(10) + encodeVLQ(0);
+  var seg2 = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(-5) + encodeVLQ(0);
   var consumer = new SourceMapConsumer({
     version: 3,
     sources: ['x.js'],
@@ -2893,16 +2889,8 @@ test('BasicSourceMapConsumer sorts originalMappings when generated and original 
 });
 
 test('IndexedSourceMapConsumer sorts per-source originalMappings when bucket is out of order', () => {
-  var seg1 =
-    base64VLQ.encode(0) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(10) +
-    base64VLQ.encode(0);
-  var seg2 =
-    base64VLQ.encode(5) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(-5) +
-    base64VLQ.encode(0);
+  var seg1 = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(10) + encodeVLQ(0);
+  var seg2 = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(-5) + encodeVLQ(0);
   var consumer = new SourceMapConsumer({
     version: 3,
     sections: [
@@ -3508,6 +3496,88 @@ test('a segment with more than five values ignores the extra ones', () => {
   });
 });
 
+test('empty segments are skipped', () => {
+  // Leniency beyond ECMA-426, which doesn't allow them: some maps have a
+  // stray comma, and they load with all their mappings.
+  function decode(mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: mappings,
+    });
+    var result = [];
+    consumer.eachMapping(function (m) {
+      result.push([
+        m.generatedLine,
+        m.generatedColumn,
+        m.originalLine,
+        m.originalColumn,
+      ]);
+    });
+    return result;
+  }
+  var expected = [
+    [1, 0, 1, 0],
+    [1, 1, 1, 1],
+    [2, 0, 2, 1],
+  ];
+  assert.deepStrictEqual(decode('AAAA,CAAC;AACA'), expected);
+  [
+    'AAAA,,CAAC;AACA',
+    'AAAA,,,CAAC;AACA',
+    ',AAAA,CAAC;AACA',
+    'AAAA,CAAC,;AACA',
+    'AAAA,CAAC;,AACA',
+    'AAAA,CAAC;AACA,',
+  ].forEach(function (mappings) {
+    assert.deepStrictEqual(decode(mappings), expected, mappings);
+  });
+});
+
+test('a source with "//" in its path is found with a single slash', () => {
+  // `sources` has 'a/b.js' for it, so callers look it up by that string.
+  function check(consumer, source) {
+    assert.deepStrictEqual(
+      consumer.generatedPositionFor({ source: source, line: 1, column: 0 }),
+      { line: 1, column: 2, lastColumn: null },
+      source
+    );
+    assert.deepStrictEqual(
+      consumer.allGeneratedPositionsFor({ source: source, line: 1 }),
+      [{ line: 1, column: 2, lastColumn: null }],
+      source
+    );
+    assert.strictEqual(consumer.sourceContentFor(source), 'content', source);
+  }
+  [
+    [undefined, undefined, 'a/b.js'],
+    ['src', undefined, 'src/a/b.js'],
+    ['http://x.com/src', undefined, 'http://x.com/src/a/b.js'],
+    [undefined, 'http://x.com/js/out.js.map', 'http://x.com/js/a/b.js'],
+  ].forEach(function (testCase) {
+    var map = {
+      version: 3,
+      sourceRoot: testCase[0],
+      sources: ['a//b.js'],
+      sourcesContent: ['content'],
+      names: [],
+      mappings: 'EAAA',
+    };
+    check(new SourceMapConsumer(map, testCase[1]), testCase[2]);
+    check(
+      new SourceMapConsumer(
+        {
+          version: 3,
+          sections: [{ offset: { line: 0, column: 0 }, map: map }],
+        },
+        testCase[1]
+      ),
+      testCase[2]
+    );
+  });
+});
+
 test('a mappings value that is not a string throws the TypeError it always did', () => {
   [['AAAA'], Buffer.from('AAAA')].forEach(function (mappings) {
     var consumer = new SourceMapConsumer({
@@ -3584,6 +3654,11 @@ test('lookups throw the same errors for missing or out-of-range arguments', () =
     () => consumer.allGeneratedPositionsFor({ line: 1 }),
     required('source')
   );
+  // Here too, an unknown source returns before the line is checked.
+  assert.deepStrictEqual(
+    consumer.allGeneratedPositionsFor({ source: 'b.js', line: 0 }),
+    []
+  );
 });
 
 test('_findMapping() keeps working for code outside the library', () => {
@@ -3642,7 +3717,7 @@ test('a source index past the sources fails only where it is used', () => {
   // pads up to such an index as it always did, so an index too big for an
   // array still throws RangeError on the first lookup; that needs gigabytes,
   // so it isn't tested here.)
-  var mappings = 'AAAA,C' + base64VLQ.encode(100000) + 'AA';
+  var mappings = 'AAAA,C' + encodeVLQ(100000) + 'AA';
   function consumer() {
     return new SourceMapConsumer({
       version: 3,
@@ -4264,3 +4339,483 @@ test('the per-line index is skipped when the last line is far past the mappings 
   oneLine.originalPositionFor({ line: 1, column: 0 });
   assert.strictEqual(oneLine._lineStarts, false);
 });
+
+test('originalPositionFor looks up a section that starts in the middle of a line', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA' },
+      },
+      {
+        offset: { line: 0, column: 10 },
+        map: {
+          version: 3,
+          sources: ['b.js'],
+          names: [],
+          mappings: encodeSegmentLines([
+            [
+              [0, 0, 0, 0],
+              [4, 0, 0, 7],
+            ],
+            [
+              [2, 0, 1, 0],
+              [12, 0, 1, 5],
+            ],
+          ]),
+        },
+      },
+    ],
+  });
+  [
+    [1, 9, 'a.js', 1, 0],
+    [1, 10, 'b.js', 1, 0],
+    [1, 13, 'b.js', 1, 0],
+    [1, 14, 'b.js', 1, 7],
+    // The offset's column applies only to the section's first line.
+    [2, 2, 'b.js', 2, 0],
+    [2, 11, 'b.js', 2, 0],
+    [2, 12, 'b.js', 2, 5],
+  ].forEach(function (c) {
+    assert.deepStrictEqual(
+      consumer.originalPositionFor({ line: c[0], column: c[1] }),
+      { source: c[2], line: c[3], column: c[4], name: null },
+      c[0] + ':' + c[1]
+    );
+  });
+});
+
+// The spec doesn't allow sections to overlap. This isn't a promise about such
+// maps, only a check that they still load and come out in generated order.
+test('eachMapping sorts an invalid indexed map whose section runs into the next one', () => {
+  var mappings = mappingsOf({
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['a.js'],
+          names: [],
+          mappings: encodeSegmentLines([
+            [
+              [0, 0, 0, 0],
+              [20, 0, 0, 20],
+            ],
+          ]),
+        },
+      },
+      {
+        offset: { line: 0, column: 10 },
+        map: { version: 3, sources: ['b.js'], names: [], mappings: 'AAAA' },
+      },
+    ],
+  });
+  assert.deepStrictEqual(mappings, [
+    [1, 0, 'a.js', 1, 0, null],
+    [1, 10, 'b.js', 1, 0, null],
+    [1, 20, 'a.js', 1, 20, null],
+  ]);
+});
+
+test('eachMapping in the original order skips segments without a source', () => {
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,E,EACA',
+  };
+  [map, inOneSection(map)].forEach(function (m) {
+    assert.deepStrictEqual(mappingsOf(m), [
+      [1, 0, 'a.js', 1, 0, null],
+      [1, 2, null, null, null, null],
+      [1, 4, 'a.js', 2, 0, null],
+    ]);
+    assert.deepStrictEqual(mappingsOf(m, SourceMapConsumer.ORIGINAL_ORDER), [
+      [1, 0, 'a.js', 1, 0, null],
+      [1, 4, 'a.js', 2, 0, null],
+    ]);
+  });
+});
+
+test('mappings on one original line are ordered by their original column', () => {
+  var map = {
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: encodeSegmentLines([
+      [
+        [0, 0, 0, 9],
+        [5, 0, 0, 2],
+        [8, 0, 0, 4],
+      ],
+    ]),
+  };
+  [map, inOneSection(map)].forEach(function (m) {
+    var consumer = new SourceMapConsumer(m);
+    assert.deepStrictEqual(mappingsOf(m, SourceMapConsumer.ORIGINAL_ORDER), [
+      [1, 5, 'a.js', 1, 2, null],
+      [1, 8, 'a.js', 1, 4, null],
+      [1, 0, 'a.js', 1, 9, null],
+    ]);
+    [
+      [2, 5],
+      [4, 8],
+      [9, 0],
+    ].forEach(function (pair) {
+      assert.deepStrictEqual(
+        consumer.generatedPositionFor({
+          source: 'a.js',
+          line: 1,
+          column: pair[0],
+        }),
+        { line: 1, column: pair[1], lastColumn: null }
+      );
+    });
+  });
+});
+
+test('mappings at one generated position stay in order when the map lists them in order', () => {
+  // Eight mappings at column 0, by original column and then by original line.
+  // The mapping at column 5 comes first, so that the line has to be sorted.
+  var byColumn = [];
+  var byLine = [];
+  for (var i = 0; i < 8; i++) {
+    byColumn.push([0, 0, 0, i]);
+    byLine.push([0, 0, i, 0]);
+  }
+  [byColumn, byLine, byColumn.slice(0, 2)].forEach(function (tied) {
+    var expected = tied.map(function (s) {
+      return [1, 0, 'a.js', s[2] + 1, s[3], null];
+    });
+    [tied, [[5, 0, 9, 9]].concat(tied)].forEach(function (segments) {
+      var map = {
+        version: 3,
+        sources: ['a.js'],
+        names: [],
+        mappings: encodeSegmentLines([segments]),
+      };
+      [map, inOneSection(map)].forEach(function (m) {
+        assert.deepStrictEqual(mappingsOf(m).slice(0, tied.length), expected);
+      });
+    });
+  });
+});
+
+test('a mapping without a source stays after one with a source at the same position', () => {
+  // Column 5 comes first, so that the line has to be sorted.
+  var map = {
+    version: 3,
+    sources: ['a.js', 'b.js'],
+    names: [],
+    mappings: 'KCAA,LAAA,A',
+  };
+  [map, inOneSection(map)].forEach(function (m) {
+    assert.deepStrictEqual(mappingsOf(m), [
+      [1, 0, 'b.js', 1, 0, null],
+      [1, 0, null, null, null, null],
+      [1, 5, 'b.js', 1, 0, null],
+    ]);
+  });
+});
+
+test('reverse lookups find every source, with and without the per-line index', () => {
+  // a.js to e.js have mappings on lines 3, 5 and 7, f.js only on line 1 and
+  // g.js only on line 12.
+  var names = ['a.js', 'b.js', 'c.js', 'd.js', 'e.js', 'f.js', 'g.js'];
+  var lines = [];
+  for (var s = 0; s < 5; s++) {
+    [2, 4, 6].forEach(function (line) {
+      lines.push([[0, s, line, 4]]);
+    });
+  }
+  lines.push([[0, 5, 0, 4]], [[0, 6, 11, 4]]);
+  var map = {
+    version: 3,
+    sources: names,
+    names: [],
+    mappings: encodeSegmentLines(lines),
+  };
+  var indexed = new SourceMapConsumer(map);
+  // The index is built on the 16th reverse lookup.
+  for (var warm = 0; warm < 16; warm++) {
+    indexed.generatedPositionFor({ source: 'a.js', line: 3, column: 4 });
+  }
+  assert.ok(Array.isArray(indexed._originalLineStarts));
+
+  // closest: the generated line of this source's last mapping at or before the
+  // position. next: of its first mapping on this line or a later one.
+  function check(source, line, closest, next) {
+    // A new consumer for every lookup never gets to building the index.
+    [indexed, null].forEach(function (shared) {
+      var message =
+        source + ':' + line + (shared ? ' with' : ' without') + ' the index';
+      assert.deepStrictEqual(
+        (shared || new SourceMapConsumer(map)).generatedPositionFor({
+          source: source,
+          line: line,
+          column: 4,
+        }),
+        {
+          line: closest,
+          column: closest === null ? null : 0,
+          lastColumn: null,
+        },
+        message
+      );
+      assert.deepStrictEqual(
+        (shared || new SourceMapConsumer(map)).allGeneratedPositionsFor({
+          source: source,
+          line: line,
+        }),
+        next === null ? [] : [{ line: next, column: 0, lastColumn: null }],
+        message
+      );
+    });
+  }
+  for (var i = 0; i < 5; i++) {
+    var first = i * 3 + 1;
+    check(names[i], 1, null, first);
+    check(names[i], 3, first, first);
+    check(names[i], 4, first, first + 1);
+    check(names[i], 5, first + 1, first + 1);
+    check(names[i], 7, first + 2, first + 2);
+    check(names[i], 8, first + 2, null);
+    check(names[i], 12, first + 2, null);
+  }
+  check('f.js', 1, 16, 16);
+  check('f.js', 2, 16, null);
+  check('g.js', 11, null, 17);
+  check('g.js', 12, 17, 17);
+});
+
+test('allGeneratedPositionsFor returns every mapping at a column other than 0', () => {
+  var segments = [];
+  var expected = [];
+  for (var i = 0; i < 7; i++) {
+    segments.push([i, 0, 0, 4]);
+    expected.push({ line: 1, column: i, lastColumn: null });
+  }
+  // Another column of the same original line isn't a part of the result.
+  segments.push([7, 0, 0, 5]);
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: encodeSegmentLines([segments]),
+  });
+  assert.deepStrictEqual(
+    consumer.allGeneratedPositionsFor({ source: 'a.js', line: 1, column: 4 }),
+    expected
+  );
+});
+
+test('allGeneratedPositionsFor with a column returns lastColumn after computeColumnSpans', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,KAAK',
+  });
+  consumer.computeColumnSpans();
+  assert.deepStrictEqual(
+    consumer.allGeneratedPositionsFor({ source: 'a.js', line: 1, column: 0 }),
+    [{ line: 1, column: 0, lastColumn: 4 }]
+  );
+  assert.deepStrictEqual(
+    consumer.allGeneratedPositionsFor({ source: 'a.js', line: 1, column: 5 }),
+    [{ line: 1, column: 5, lastColumn: Infinity }]
+  );
+});
+
+test('originalPositionFor finds every mapping on lines of any length', () => {
+  // buildLineStarts() gallops to the end of a line in steps of a power of two,
+  // so try lengths at, between and past those.
+  for (var perLine = 1; perLine <= 9; perLine++) {
+    var lines = [];
+    for (var line = 0; line < 8; line++) {
+      var segments = [];
+      for (var i = 0; i < perLine; i++) {
+        segments.push([i * 2, 0, line, i]);
+      }
+      lines.push(segments);
+    }
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: encodeSegmentLines(lines),
+    });
+    lines.forEach(function (segments, line) {
+      segments.forEach(function (s) {
+        assert.deepStrictEqual(
+          consumer.originalPositionFor({ line: line + 1, column: s[0] + 1 }),
+          { source: 'a.js', line: line + 1, column: s[3], name: null },
+          perLine + ' per line, ' + (line + 1) + ':' + (s[0] + 1)
+        );
+      });
+    });
+    assert.ok(consumer._lineStarts instanceof Int32Array);
+  }
+});
+
+test('originalPositionFor finds the first mapping from a column after it', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAAA,KAAK',
+  });
+  assert.deepStrictEqual(consumer.originalPositionFor({ line: 1, column: 3 }), {
+    source: 'a.js',
+    line: 1,
+    column: 0,
+    name: null,
+  });
+});
+
+test('lookups in a map without mappings return nulls', () => {
+  var map = { version: 3, sources: ['a.js'], names: [], mappings: '' };
+  [map, inOneSection(map)].forEach(function (m) {
+    var consumer = new SourceMapConsumer(m);
+    [
+      SourceMapConsumer.GREATEST_LOWER_BOUND,
+      SourceMapConsumer.LEAST_UPPER_BOUND,
+    ].forEach(function (bias) {
+      assert.deepStrictEqual(
+        consumer.originalPositionFor({ line: 1, column: 0, bias: bias }),
+        { source: null, line: null, column: null, name: null }
+      );
+      assert.deepStrictEqual(
+        consumer.generatedPositionFor({
+          source: 'a.js',
+          line: 1,
+          column: 0,
+          bias: bias,
+        }),
+        { line: null, column: null, lastColumn: null }
+      );
+    });
+    assert.deepStrictEqual(
+      consumer.allGeneratedPositionsFor({ source: 'a.js', line: 1 }),
+      []
+    );
+  });
+});
+
+test('sourceContentFor reports a missing source for every kind of sourceRoot', () => {
+  [
+    undefined,
+    '',
+    'src',
+    '/src',
+    'http://example.com',
+    'http://example.com/',
+    'http://example.com/src',
+    'file:///',
+    'file:///src',
+  ].forEach(function (sourceRoot) {
+    var map = {
+      version: 3,
+      sources: ['a.js'],
+      sourcesContent: ['a'],
+      names: [],
+      mappings: 'AAAA',
+    };
+    if (sourceRoot !== undefined) map.sourceRoot = sourceRoot;
+    var consumer = new SourceMapConsumer(map);
+    var message = 'sourceRoot: ' + sourceRoot;
+    assert.strictEqual(consumer.sourceContentFor('b.js', true), null, message);
+    assert.throws(
+      () => consumer.sourceContentFor('b.js'),
+      { name: 'Error', message: '"b.js" is not in the SourceMap.' },
+      message
+    );
+  });
+
+  // The error names the source relative to the sourceRoot.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    sourcesContent: ['a'],
+    sourceRoot: 'http://example.com/src',
+    names: [],
+    mappings: 'AAAA',
+  });
+  assert.throws(
+    () => consumer.sourceContentFor('http://example.com/src/b.js'),
+    { message: '"b.js" is not in the SourceMap.' }
+  );
+});
+
+test('sourceContentFor tries "/" + source only when the sourceRoot has no path', () => {
+  function contentFor(sourceRoot) {
+    return new SourceMapConsumer({
+      version: 3,
+      sources: ['/a.js'],
+      sourcesContent: ['a'],
+      sourceRoot: sourceRoot,
+      names: [],
+      mappings: 'AAAA',
+    }).sourceContentFor('a.js', true);
+  }
+  assert.strictEqual(contentFor('http://example.com'), 'a');
+  assert.strictEqual(contentFor('http://example.com/'), 'a');
+  assert.strictEqual(contentFor('http://example.com/src'), null);
+});
+
+test('a sourceRoot reassigned after construction resolves against the source map URL', () => {
+  var map = { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA' };
+  var url = 'http://example.com/maps/out.js.map';
+  [
+    new SourceMapConsumer(map, url),
+    SourceMapConsumer.fromSourceMap(
+      SourceMapGenerator.fromSourceMap(new SourceMapConsumer(map)),
+      url
+    ),
+  ].forEach(function (consumer) {
+    assert.strictEqual(
+      consumer.originalPositionFor({ line: 1, column: 0 }).source,
+      'http://example.com/maps/a.js'
+    );
+    consumer.sourceRoot = 'src';
+    assert.strictEqual(
+      consumer.originalPositionFor({ line: 1, column: 0 }).source,
+      'http://example.com/maps/src/a.js'
+    );
+    var seen = [];
+    consumer.eachMapping(function (m) {
+      seen.push(m.source);
+    });
+    assert.deepStrictEqual(seen, ['http://example.com/maps/src/a.js']);
+  });
+});
+
+test('a source map URL that is not absolute throws', () => {
+  assert.throws(
+    () =>
+      new SourceMapConsumer(
+        { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA' },
+        'maps/out.js.map'
+      ).sources,
+    { name: 'Error', message: 'sourceMapURL could not be parsed' }
+  );
+});
+
+test(
+  'generatedPositionFor works with thousands of identical mappings',
+  { todo: 'https://github.com/7rulnik/source-map-js/issues/174' },
+  () => {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: new Array(12000).fill('AAAA').join(','),
+    });
+    assert.deepStrictEqual(
+      consumer.generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
+      { line: 1, column: 0, lastColumn: null }
+    );
+  }
+);

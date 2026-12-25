@@ -5,22 +5,48 @@
  * http://opensource.org/licenses/BSD-3-Clause
  */
 
+// SourceMapGenerator and SourceMapConsumer have the base 64 VLQ code inlined,
+// so these tests go through source maps.
+
 var test = require('node:test');
 var assert = require('node:assert/strict');
-var base64VLQ = require('../lib/base64-vlq');
+var SourceMapConsumer = require('../lib/source-map-consumer').SourceMapConsumer;
+var SourceMapGenerator =
+  require('../lib/source-map-generator').SourceMapGenerator;
+var encodeVLQ = require('./util').encodeVLQ;
 
-test('normal encoding and decoding', () => {
-  var result = {};
-  for (var i = -255; i < 256; i++) {
-    var str = base64VLQ.encode(i);
-    base64VLQ.decode(str, 0, result);
-    assert.equal(result.value, i);
-    assert.equal(result.rest, str.length);
-  }
-});
+var MAX = Math.pow(2, 31) - 1;
+
+// `value` as SourceMapGenerator writes it: as the difference between the
+// original columns of two mappings, the last field of the second one.
+function encode(value) {
+  var generator = new SourceMapGenerator();
+  [Math.max(0, -value), Math.max(0, value)].forEach(function (column, i) {
+    generator.addMapping({
+      generated: { line: i + 1, column: 0 },
+      original: { line: 1, column: column },
+      source: 'a.js',
+    });
+  });
+  var second = generator.toJSON().mappings.split(';')[1];
+  assert.equal(second.slice(0, 3), 'AAA');
+  return second.slice(3);
+}
+
+// The value that SourceMapConsumer reads from `encoded`. The first original
+// column is 2^31 - 1, so that a negative value leaves a valid column.
+function decode(encoded) {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    mappings: 'AAA+/////D;AAA' + encoded,
+  });
+  return consumer.originalPositionFor({ line: 2, column: 0 }).column - MAX;
+}
 
 test('specific encoded forms', () => {
-  var vectors = [
+  [
     [0, 'A'],
     [1, 'C'],
     [-1, 'D'],
@@ -35,94 +61,41 @@ test('specific encoded forms', () => {
     [35000, 'wrkC'],
     // The spec's range ends at 2^31 - 1. From 2^30 on, all 32 bits are used.
     [Math.pow(2, 30), 'ggggggC'],
-    [Math.pow(2, 31) - 1, '+/////D'],
-    [-(Math.pow(2, 31) - 1), '//////D'],
-  ];
-  var result = {};
-  vectors.forEach(([value, encoded]) => {
-    assert.equal(
-      base64VLQ.encode(value),
-      encoded,
-      'encode(' + value + ') should be ' + encoded
-    );
-    base64VLQ.decode(encoded, 0, result);
-    assert.equal(
-      result.value,
-      value,
-      'decode(' + encoded + ') should be ' + value
-    );
-    assert.equal(result.rest, encoded.length);
+    [MAX, '+/////D'],
+    [-MAX, '//////D'],
+  ].forEach(([value, encoded]) => {
+    assert.equal(encode(value), encoded, 'encoding ' + value);
+    assert.equal(decode(encoded), value, 'decoding ' + encoded);
+    assert.equal(encodeVLQ(value), encoded, 'encodeVLQ(' + value + ')');
   });
 });
 
-test('decode throws on truncated VLQ', () => {
-  var result = {};
-  // 'g' (32 = continuation bit only) advertises another digit but the
-  // string ends, so decode should throw rather than read past the end.
-  assert.throws(
-    () => base64VLQ.decode('g', 0, result),
-    /Expected more digits in base 64 VLQ value/
-  );
-});
-
-test('decode throws on invalid base64 digit', () => {
-  var result = {};
-  // '!' is not a valid base64 character; base64.decode returns -1.
-  assert.throws(() => base64VLQ.decode('!', 0, result), /Invalid base64 digit/);
-});
-
-test('wide-range encoding and decoding', () => {
-  var result = {};
-  var max = Math.pow(2, 29);
-  var values = [
-    -max,
-    -max + 1,
-    -1234567,
-    -65536,
-    -1024,
-    -1,
-    0,
-    1,
-    1024,
-    65536,
-    1234567,
-    max - 1,
-    max,
-  ];
-  values.forEach((i) => {
-    var str = base64VLQ.encode(i);
-    base64VLQ.decode(str, 0, result);
-    assert.equal(result.value, i, 'roundtrip failed for ' + i);
-    assert.equal(result.rest, str.length);
+test('every value survives a round trip', () => {
+  var values = [1234567, MAX - 1, MAX];
+  for (var i = 0; i < 256; i++) values.push(i);
+  // Around the values where the number of digits changes, and around 2^30.
+  [9, 14, 19, 24, 29, 30].forEach((power) => {
+    var value = Math.pow(2, power);
+    values.push(value - 1, value, value + 1);
   });
-});
-
-test('encoding and decoding around 2^30 and 2^31', () => {
-  var result = {};
-  [
-    Math.pow(2, 30) - 1,
-    Math.pow(2, 30),
-    Math.pow(2, 30) + 1,
-    Math.pow(2, 31) - 2,
-    Math.pow(2, 31) - 1,
-  ].forEach((magnitude) => {
-    [magnitude, -magnitude].forEach((value) => {
-      var str = base64VLQ.encode(value);
-      base64VLQ.decode(str, 0, result);
-      assert.equal(result.value, value, 'roundtrip failed for ' + value);
-      assert.equal(result.rest, str.length);
+  values.forEach((magnitude) => {
+    [magnitude, magnitude === 0 ? 0 : -magnitude].forEach((value) => {
+      assert.equal(encode(value), encodeVLQ(value), 'encoding ' + value);
+      assert.equal(decode(encode(value)), value, 'decoding ' + value);
     });
   });
 });
 
-test('decoding a large value from the middle of a string', () => {
-  // 0, 2^31 - 1, 1: decode reads from aIndex and stops after the value.
-  var str = 'A' + '+/////D' + 'C';
-  var result = {};
-  base64VLQ.decode(str, 1, result);
-  assert.equal(result.value, Math.pow(2, 31) - 1);
-  assert.equal(result.rest, 8);
-  base64VLQ.decode(str, result.rest, result);
-  assert.equal(result.value, 1);
-  assert.equal(result.rest, 9);
+test('a character that is not a base 64 digit is rejected', () => {
+  // ',' and ';' separate segments and lines.
+  var digits = /[A-Za-z0-9+/,;]/;
+  for (var code = 0; code < 300; code++) {
+    var character = String.fromCharCode(code);
+    if (digits.test(character)) continue;
+    assert.throws(
+      () => decode(character),
+      { message: 'Invalid base64 digit: ' + character },
+      'character code ' + code
+    );
+  }
 });
