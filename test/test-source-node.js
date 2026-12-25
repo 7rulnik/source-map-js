@@ -1047,33 +1047,40 @@ test('.fromStringWithSourceMap() finds a source at the same position when a colu
   );
 });
 
-test('.fromStringWithSourceMap() does not apply a mapping to the next section of an index map', () => {
-  // At `b` the second section has no mapping yet, so it has no source.
-  var map = SourceNode.fromStringWithSourceMap(
-    'abc',
-    new SourceMapConsumer({
+test('.fromStringWithSourceMap() does not change lookups in an index map', () => {
+  function sources(map) {
+    var consumer = new SourceMapConsumer(map);
+    return [0, 1, 2].map(function (column) {
+      return consumer.originalPositionFor({ line: 1, column: column }).source;
+    });
+  }
+  function check(first, second, expected) {
+    var map = {
       version: 3,
       sections: [
         {
           offset: { line: 0, column: 0 },
-          map: { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA,A' },
+          map: { version: 3, sources: ['a.js'], names: [], mappings: first },
         },
         {
           offset: { line: 0, column: 1 },
-          map: { version: 3, sources: ['b.js'], names: [], mappings: 'CAAA' },
+          map: { version: 3, sources: ['b.js'], names: [], mappings: second },
         },
       ],
-    })
-  )
-    .toStringWithSourceMap({ file: 'out.js' })
-    .map.toJSON();
-  var consumer = new SourceMapConsumer(map);
-  assert.equal(
-    consumer.originalPositionFor({ line: 1, column: 1 }).source,
-    null
-  );
-  assert.equal(
-    consumer.originalPositionFor({ line: 1, column: 2 }).source,
-    'b.js'
-  );
+    };
+    assert.deepStrictEqual(sources(map), expected);
+    var out = SourceNode.fromStringWithSourceMap(
+      'abc',
+      new SourceMapConsumer(map)
+    ).toStringWithSourceMap({ file: 'out.js' });
+    assert.deepStrictEqual(sources(out.map.toJSON()), expected);
+  }
+
+  // Before the second section's first mapping, the last one of the first
+  // section applies.
+  check('AAAA,A', 'CAAA', ['a.js', 'a.js', 'b.js']);
+  // The second section starts with a mapping without a source.
+  check('AAAA', 'A,CAAA', ['a.js', null, 'b.js']);
+  // The same, but the first section has a mapping with a source there.
+  check('CAAA', 'A', [null, 'a.js', 'a.js']);
 });
