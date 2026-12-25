@@ -4676,3 +4676,20 @@ test('a source map URL that is not absolute throws', () => {
     { name: 'Error', message: 'sourceMapURL could not be parsed' }
   );
 });
+
+test(
+  'generatedPositionFor works with thousands of identical mappings',
+  { todo: 'https://github.com/7rulnik/source-map-js/issues/174' },
+  () => {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: new Array(12000).fill('AAAA').join(','),
+    });
+    assert.deepStrictEqual(
+      consumer.generatedPositionFor({ source: 'a.js', line: 1, column: 0 }),
+      { line: 1, column: 0, lastColumn: null }
+    );
+  }
+);

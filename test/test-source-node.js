@@ -929,27 +929,29 @@ test('.fromStringWithSourceMap() keeps the code when the map goes past its end',
   assert.equal(node.toString(), 'x\n');
 });
 
-test(
-  '.fromStringWithSourceMap() adds nothing for lines past the end of the code',
-  { todo: 'adds the text "undefined"' },
-  () => {
-    [
-      ['x', 'AAAA;AACA;AACA'],
-      ['x\ny', 'AAAA;AACA;AACA;AACA'],
-      // No code at all, with and without a source.
-      ['', ';AAAA;AACA'],
-      ['', ';A;A'],
-    ].forEach(function (c) {
+// [name, code, mappings, the mappings that are left for the code there is].
+[
+  ['one line of code', 'x', 'AAAA;AACA;AACA', 'AAAA'],
+  ['two lines of code', 'x\ny', 'AAAA;AACA;AACA;AACA', 'AAAA;AACA'],
+  ['no code', '', ';AAAA;AACA', ''],
+  ['no code and no sources', '', ';A;A', ''],
+].forEach(function (c) {
+  test(
+    '.fromStringWithSourceMap() adds nothing for lines past the end: ' + c[0],
+    { todo: 'adds the text "undefined"' },
+    () => {
       var node = SourceNode.fromStringWithSourceMap(
-        c[0],
+        c[1],
         new SourceMapConsumer({
           version: 3,
           sources: ['a.js'],
           names: [],
-          mappings: c[1],
+          mappings: c[2],
         })
       );
-      assert.equal(node.toString(), c[0]);
-    });
-  }
-);
+      var out = node.toStringWithSourceMap({ file: 'out.js' });
+      assert.equal(out.code, c[1]);
+      assert.equal(out.map.toJSON().mappings, c[3]);
+    }
+  );
+});
