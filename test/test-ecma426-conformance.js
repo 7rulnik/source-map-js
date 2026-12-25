@@ -204,11 +204,10 @@ test('an ignoreList that is not an array is left out', () => {
 //    https://tc39.es/ecma426/#sec-GetOptionalListOfOptionalStrings
 //    A value of the wrong type is an optional error. The fallback is null for
 //    `file`, a `sources` entry and a `sourcesContent` entry, and "" for a
-//    `names` entry. The library reads a `sourcesContent` entry of the wrong
-//    type as null. It keeps a `file` of the wrong type as it is, and coerces
-//    `sources` and `names` entries with String(); the "consuming names and
-//    sources that are numbers" test in test-source-map-consumer.js pins that
-//    coercion for numbers.
+//    `names` entry. The library reads a `file` or a `sourcesContent` entry
+//    of the wrong type as null. It coerces `sources` and `names` entries with
+//    String(); the "consuming names and sources that are numbers" test in
+//    test-source-map-consumer.js pins that coercion for numbers.
 // ---------------------------------------------------------------------------
 
 test(
@@ -296,33 +295,21 @@ test('a `sourcesContent` entry that is not a string or null becomes null', () =>
   );
 });
 
-test(
-  'a `file` that is not a string becomes null',
-  {
-    todo: 'applySourceMap() without a source file would throw for such a map, as the README says it does when there is no `file`',
-  },
-  () => {
-    assertThrowsOr(
-      () => new SourceMapConsumer(basicMap({ file: 42 })).file,
-      (file) => assert.equal(file, null)
+test('a `file` that is not a string becomes null', () => {
+  [42, {}, false, null].forEach((file) => {
+    var consumer = new SourceMapConsumer(basicMap({ file: file }));
+    assert.equal(consumer.file, null);
+    assert.equal(
+      'file' in SourceMapGenerator.fromSourceMap(consumer).toJSON(),
+      false
     );
-  }
-);
-
-// Lock in the current result for a non-string `file`. Reading it as null, as
-// the spec does, makes applySourceMap() without a source file throw for such
-// maps. Today that call returns, but maps nothing.
-test('current behaviour: a `file` that is not a string is kept (regression lock-in)', () => {
-  var consumer = new SourceMapConsumer(basicMap({ file: 42 }));
-  var message =
-    'A non-string file is no longer kept. Reading it as null makes ' +
-    'applySourceMap() without a source file throw: say so in the changeset. ' +
-    'Then remove this lock-in and the todo above.';
-  assert.equal(consumer.file, 42, message);
-  assert.doesNotThrow(
-    () => new SourceMapGenerator({ file: 'out.js' }).applySourceMap(consumer),
-    message
-  );
+    // As the README says for a map without a `file`. Before, this returned
+    // for the number, and mapped nothing.
+    assert.throws(
+      () => new SourceMapGenerator().applySourceMap(consumer),
+      /requires either an explicit source file/
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------
