@@ -520,3 +520,36 @@ test('stableSort() sorts from the given index and keeps the order of equal eleme
     });
   }
 });
+
+test('normalize() keeps the query', () => {
+  [
+    ['client?http://localhost:8080', 'client?http://localhost:8080'],
+    ['a/.././/b//c.js?x/../y//z/.', 'b/c.js?x/../y//z/.'],
+    ['http://h/a/../b?x/../y', 'http://h/b?x/../y'],
+    ['./?x/./y', '?x/./y'],
+    ['?x/../y', '?x/../y'],
+    ['http://h?x=/../y', 'http://h?x=/../y'],
+    ['http://h?/x/../y', 'http://h?/x/../y'],
+    // "//?/" starts a Windows path, not a query.
+    ['//?/C:/project/dist/../src//a.js', '//?/C:/project/src/a.js'],
+  ].forEach(function (pair) {
+    assert.equal(libUtil.normalize(pair[0]), pair[1]);
+  });
+});
+
+test('join() and computeSourceURL() resolve a Windows path that starts with "//?/"', () => {
+  var expected = '//?/C:/project/src/a.js';
+  assert.equal(libUtil.join('//?/C:/project/dist', '../src/a.js'), expected);
+  assert.equal(
+    libUtil.computeSourceURL('//?/C:/project/dist', '../src/a.js'),
+    expected
+  );
+  assert.equal(
+    libUtil.computeSourceURL(
+      null,
+      '../src/a.js',
+      '//?/C:/project/dist/a.js.map'
+    ),
+    expected
+  );
+});
