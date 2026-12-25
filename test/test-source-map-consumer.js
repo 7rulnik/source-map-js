@@ -1911,6 +1911,92 @@ test('allGeneratedPositionsFor for column on different line fuzzy', () => {
   assert.equal(mappings.length, 0);
 });
 
+test('column spans match originalPositionFor() when mappings share a position', () => {
+  // Up to three mappings at column 2: without a source, from a.js or from
+  // b.js. Then one at column 4, or the end of the line.
+  var kinds = ['A', 'AAAA', 'ACAA'];
+  function tied(length) {
+    if (length === 0) return [[]];
+    return tied(length - 1).reduce(function (all, rest) {
+      return all.concat(
+        kinds.map(function (kind) {
+          return rest.concat([kind]);
+        })
+      );
+    }, []);
+  }
+  [1, 2, 3].forEach(function (length) {
+    tied(length).forEach(function (picked) {
+      [[], ['EACA']].forEach(function (after) {
+        var source = 0;
+        // Each mapping has an original line of its own.
+        var segments = picked.map(function (kind, i) {
+          var column = i === 0 ? 'E' : 'A';
+          if (kind === 'A') return column;
+          var next = kind === 'ACAA' ? 1 : 0;
+          var out = column + encodeVLQ(next - source) + 'CA';
+          source = next;
+          return out;
+        });
+        var map = {
+          version: 3,
+          sources: ['a.js', 'b.js'],
+          names: [],
+          mappings: ['AAAA'].concat(segments, after).join(',') + ';AACA',
+        };
+        [map, inOneSection(map)].forEach(function (m) {
+          var consumer = new SourceMapConsumer(m);
+          consumer.computeColumnSpans();
+          [0, 1, 2, 3, 4, 5].forEach(function (column) {
+            var original = consumer.originalPositionFor({
+              line: 1,
+              column: column,
+            });
+            // The mappings whose span has this column.
+            var spans = [];
+            consumer.eachMapping(function (mapping) {
+              if (mapping.source === null || mapping.generatedLine > 1) return;
+              var position = consumer.generatedPositionFor({
+                source: mapping.source,
+                line: mapping.originalLine,
+                column: mapping.originalColumn,
+              });
+              assert.equal(position.column, mapping.generatedColumn);
+              if (position.column <= column && column <= position.lastColumn) {
+                spans.push([mapping.source, mapping.originalLine]);
+              }
+            });
+            assert.deepStrictEqual(
+              spans,
+              original.source === null
+                ? []
+                : [[original.source, original.line]],
+              map.mappings + ' at column ' + column
+            );
+          });
+        });
+      });
+    });
+  });
+});
+
+test('computeColumnSpans skips a tied mapping whose source is outside the sources', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sources: ['a.js'],
+    names: [],
+    // Two mappings at column 2, the second with the source index 1.
+    mappings: 'AAAA,EACA,ACAA,EDCA',
+  });
+  consumer.computeColumnSpans();
+  assert.deepStrictEqual(
+    {
+      ...consumer.generatedPositionFor({ source: 'a.js', line: 2, column: 0 }),
+    },
+    { line: 1, column: 2, lastColumn: 3 }
+  );
+});
+
 test('computeColumnSpans', () => {
   var map = new SourceMapGenerator({
     file: 'generated.js',
