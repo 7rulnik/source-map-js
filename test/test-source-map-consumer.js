@@ -3957,6 +3957,32 @@ test('originalPositionFor returns no name for a name index outside the names', (
   });
 });
 
+test('originalPositionFor finds a tied mapping with a source when a column is a string', () => {
+  // The typings don't allow a string, but the generator takes it, and it has
+  // to give the same answer with and without going through JSON.
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 2 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+  });
+  generator.addMapping({ generated: { line: 1, column: '2' } });
+  [
+    SourceMapConsumer.fromSourceMap(generator),
+    new SourceMapConsumer(generator.toJSON()),
+  ].forEach(function (consumer) {
+    [
+      SourceMapConsumer.GREATEST_LOWER_BOUND,
+      SourceMapConsumer.LEAST_UPPER_BOUND,
+    ].forEach(function (bias) {
+      assert.deepStrictEqual(
+        consumer.originalPositionFor({ line: 1, column: 2, bias: bias }),
+        { source: 'a.js', line: 1, column: 0, name: null }
+      );
+    });
+  });
+});
+
 test('lookups that walk along lines, back and forth, match lookups on fresh consumers', () => {
   var generator = new SourceMapGenerator({ file: 'out.js' });
   [
