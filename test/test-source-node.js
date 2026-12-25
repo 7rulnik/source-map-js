@@ -938,7 +938,6 @@ test('.fromStringWithSourceMap() keeps the code when the map goes past its end',
 ].forEach(function (c) {
   test(
     '.fromStringWithSourceMap() adds nothing for lines past the end: ' + c[0],
-    { todo: 'adds the text "undefined"' },
     () => {
       var node = SourceNode.fromStringWithSourceMap(
         c[1],
