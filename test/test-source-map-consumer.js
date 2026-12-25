@@ -16,7 +16,7 @@ var BasicSourceMapConsumer =
 var SourceMapGenerator =
   require('../lib/source-map-generator').SourceMapGenerator;
 var SourceNode = require('../lib/source-node').SourceNode;
-var base64VLQ = require('../lib/base64-vlq');
+var encodeVLQ = require('./util').encodeVLQ;
 
 // Encode a single generated line whose segments have the given generated
 // columns, in the given (possibly unsorted) order. Segments carry no source.
@@ -25,7 +25,7 @@ function makeUnsortedSingleLineMappings(gens) {
   var prev = 0;
   for (var i = 0; i < gens.length; i++) {
     if (i > 0) out += ',';
-    out += base64VLQ.encode(gens[i] - prev);
+    out += encodeVLQ(gens[i] - prev);
     prev = gens[i];
   }
   return out;
@@ -2810,10 +2810,10 @@ function encodeSegmentLines(lines) {
       return segments
         .map(function (s) {
           var out =
-            base64VLQ.encode(s[0] - previousGenerated) +
-            base64VLQ.encode(s[1] - previousSource) +
-            base64VLQ.encode(s[2] - previousLine) +
-            base64VLQ.encode(s[3] - previousColumn);
+            encodeVLQ(s[0] - previousGenerated) +
+            encodeVLQ(s[1] - previousSource) +
+            encodeVLQ(s[2] - previousLine) +
+            encodeVLQ(s[3] - previousColumn);
           previousGenerated = s[0];
           previousSource = s[1];
           previousLine = s[2];
@@ -2864,16 +2864,8 @@ test('BasicSourceMapConsumer sorts a line with a repeated generated column by so
 test('BasicSourceMapConsumer sorts originalMappings when generated and original orders disagree', () => {
   // Segment 1: genCol=0, srcIdx=0, origLineDelta=10 (→ origLine 11), origCol=0
   // Segment 2: genColDelta=5, srcIdxDelta=0, origLineDelta=-5 (→ origLine 6), origCol=0
-  var seg1 =
-    base64VLQ.encode(0) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(10) +
-    base64VLQ.encode(0);
-  var seg2 =
-    base64VLQ.encode(5) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(-5) +
-    base64VLQ.encode(0);
+  var seg1 = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(10) + encodeVLQ(0);
+  var seg2 = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(-5) + encodeVLQ(0);
   var consumer = new SourceMapConsumer({
     version: 3,
     sources: ['x.js'],
@@ -2893,16 +2885,8 @@ test('BasicSourceMapConsumer sorts originalMappings when generated and original 
 });
 
 test('IndexedSourceMapConsumer sorts per-source originalMappings when bucket is out of order', () => {
-  var seg1 =
-    base64VLQ.encode(0) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(10) +
-    base64VLQ.encode(0);
-  var seg2 =
-    base64VLQ.encode(5) +
-    base64VLQ.encode(0) +
-    base64VLQ.encode(-5) +
-    base64VLQ.encode(0);
+  var seg1 = encodeVLQ(0) + encodeVLQ(0) + encodeVLQ(10) + encodeVLQ(0);
+  var seg2 = encodeVLQ(5) + encodeVLQ(0) + encodeVLQ(-5) + encodeVLQ(0);
   var consumer = new SourceMapConsumer({
     version: 3,
     sections: [
@@ -3508,6 +3492,88 @@ test('a segment with more than five values ignores the extra ones', () => {
   });
 });
 
+test('empty segments are skipped', () => {
+  // Leniency beyond ECMA-426, which doesn't allow them: some maps have a
+  // stray comma, and they load with all their mappings.
+  function decode(mappings) {
+    var consumer = new SourceMapConsumer({
+      version: 3,
+      sources: ['a.js'],
+      names: [],
+      mappings: mappings,
+    });
+    var result = [];
+    consumer.eachMapping(function (m) {
+      result.push([
+        m.generatedLine,
+        m.generatedColumn,
+        m.originalLine,
+        m.originalColumn,
+      ]);
+    });
+    return result;
+  }
+  var expected = [
+    [1, 0, 1, 0],
+    [1, 1, 1, 1],
+    [2, 0, 2, 1],
+  ];
+  assert.deepStrictEqual(decode('AAAA,CAAC;AACA'), expected);
+  [
+    'AAAA,,CAAC;AACA',
+    'AAAA,,,CAAC;AACA',
+    ',AAAA,CAAC;AACA',
+    'AAAA,CAAC,;AACA',
+    'AAAA,CAAC;,AACA',
+    'AAAA,CAAC;AACA,',
+  ].forEach(function (mappings) {
+    assert.deepStrictEqual(decode(mappings), expected, mappings);
+  });
+});
+
+test('a source with "//" in its path is found with a single slash', () => {
+  // `sources` has 'a/b.js' for it, so callers look it up by that string.
+  function check(consumer, source) {
+    assert.deepStrictEqual(
+      consumer.generatedPositionFor({ source: source, line: 1, column: 0 }),
+      { line: 1, column: 2, lastColumn: null },
+      source
+    );
+    assert.deepStrictEqual(
+      consumer.allGeneratedPositionsFor({ source: source, line: 1 }),
+      [{ line: 1, column: 2, lastColumn: null }],
+      source
+    );
+    assert.strictEqual(consumer.sourceContentFor(source), 'content', source);
+  }
+  [
+    [undefined, undefined, 'a/b.js'],
+    ['src', undefined, 'src/a/b.js'],
+    ['http://x.com/src', undefined, 'http://x.com/src/a/b.js'],
+    [undefined, 'http://x.com/js/out.js.map', 'http://x.com/js/a/b.js'],
+  ].forEach(function (testCase) {
+    var map = {
+      version: 3,
+      sourceRoot: testCase[0],
+      sources: ['a//b.js'],
+      sourcesContent: ['content'],
+      names: [],
+      mappings: 'EAAA',
+    };
+    check(new SourceMapConsumer(map, testCase[1]), testCase[2]);
+    check(
+      new SourceMapConsumer(
+        {
+          version: 3,
+          sections: [{ offset: { line: 0, column: 0 }, map: map }],
+        },
+        testCase[1]
+      ),
+      testCase[2]
+    );
+  });
+});
+
 test('a mappings value that is not a string throws the TypeError it always did', () => {
   [['AAAA'], Buffer.from('AAAA')].forEach(function (mappings) {
     var consumer = new SourceMapConsumer({
@@ -3642,7 +3708,7 @@ test('a source index past the sources fails only where it is used', () => {
   // pads up to such an index as it always did, so an index too big for an
   // array still throws RangeError on the first lookup; that needs gigabytes,
   // so it isn't tested here.)
-  var mappings = 'AAAA,C' + base64VLQ.encode(100000) + 'AA';
+  var mappings = 'AAAA,C' + encodeVLQ(100000) + 'AA';
   function consumer() {
     return new SourceMapConsumer({
       version: 3,
