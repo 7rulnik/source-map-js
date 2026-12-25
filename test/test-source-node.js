@@ -952,3 +952,128 @@ test('.fromStringWithSourceMap() keeps the code when the map goes past its end',
     }
   );
 });
+
+test('.fromStringWithSourceMap() uses the same mapping as originalPositionFor() when several share a position', () => {
+  function lookups(map, code) {
+    var consumer = new SourceMapConsumer(map);
+    return code.split('\n').map(function (text, line) {
+      return Array.from(text, function (_, column) {
+        return consumer.originalPositionFor({ line: line + 1, column: column });
+      });
+    });
+  }
+  function check(code, map) {
+    var out = SourceNode.fromStringWithSourceMap(
+      code,
+      new SourceMapConsumer(map)
+    ).toStringWithSourceMap({ file: 'out.js' });
+    assert.equal(out.code, code);
+    assert.deepStrictEqual(
+      lookups(out.map.toJSON(), code),
+      lookups(map, code),
+      map.mappings
+    );
+  }
+
+  // From css-tree: at `@media` it writes the start of the rule and then the
+  // end of `@import`, which has no source.
+  check('@import "a";@media print{b{top:0}}', {
+    version: 3,
+    sources: ['a.css'],
+    names: [],
+    mappings: 'AAAA,YAAY,A,aAAa,C,CAAE,O',
+  });
+
+  // A name, two mappings without a source in a row, and one on the next line.
+  check('ab\ncd', {
+    version: 3,
+    sources: ['a.js'],
+    names: ['n'],
+    mappings: 'AAAAA,A,A;A',
+  });
+
+  // Up to four mappings at column 2: without a source, from a.js or from b.js.
+  // Each source has one original position.
+  var kinds = [null, 0, 1];
+  function tied(length) {
+    if (length === 0) return [[]];
+    return tied(length - 1).reduce(function (all, rest) {
+      return all.concat(
+        kinds.map(function (kind) {
+          return rest.concat([kind]);
+        })
+      );
+    }, []);
+  }
+  [0, 1, 2, 3, 4].forEach(function (length) {
+    tied(length).forEach(function (sources) {
+      var generator = new SourceMapGenerator({ file: 'out.js' });
+      function add(column, source) {
+        generator.addMapping({
+          generated: { line: 1, column: column },
+          original: source === null ? null : { line: source + 1, column: 5 },
+          source: source === null ? null : ['a.js', 'b.js'][source],
+        });
+      }
+      add(0, 0);
+      sources.forEach(function (source) {
+        add(2, source);
+      });
+      add(4, 1);
+      check('abcdef', generator.toJSON());
+    });
+  });
+});
+
+test('.fromStringWithSourceMap() finds a source at the same position when a column is a string', () => {
+  // The typings don't allow a string, but the generator takes it.
+  var generator = new SourceMapGenerator({ file: 'out.js' });
+  generator.addMapping({
+    generated: { line: 1, column: 2 },
+    original: { line: 1, column: 0 },
+    source: 'a.js',
+  });
+  generator.addMapping({ generated: { line: 1, column: '2' } });
+  var map = SourceNode.fromStringWithSourceMap(
+    'abcd',
+    SourceMapConsumer.fromSourceMap(generator)
+  )
+    .toStringWithSourceMap({ file: 'out.js' })
+    .map.toJSON();
+  assert.equal(
+    new SourceMapConsumer(map).originalPositionFor({ line: 1, column: 2 })
+      .source,
+    'a.js'
+  );
+});
+
+test('.fromStringWithSourceMap() does not apply a mapping to the next section of an index map', () => {
+  // At `b` the second section has no mapping yet, so it has no source.
+  var map = SourceNode.fromStringWithSourceMap(
+    'abc',
+    new SourceMapConsumer({
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: { version: 3, sources: ['a.js'], names: [], mappings: 'AAAA,A' },
+        },
+        {
+          offset: { line: 0, column: 1 },
+          map: { version: 3, sources: ['b.js'], names: [], mappings: 'CAAA' },
+        },
+      ],
+    })
+  )
+    .toStringWithSourceMap({ file: 'out.js' })
+    .map.toJSON();
+  var consumer = new SourceMapConsumer(map);
+  assert.equal(
+    consumer.originalPositionFor({ line: 1, column: 1 }).source,
+    null
+  );
+  assert.equal(
+    consumer.originalPositionFor({ line: 1, column: 2 }).source,
+    'b.js'
+  );
+});
