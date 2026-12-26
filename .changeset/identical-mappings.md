@@ -2,6 +2,4 @@
 'source-map-js': patch
 ---
 
-Fix `RangeError: Maximum call stack size exceeded` in lookups and `eachMapping()` for source maps that repeat the same mapping thousands of times
-
-The undocumented file `lib/quick-sort.js` is no longer in the package.
+Fix a stack overflow on source maps that repeat one mapping thousands of times
