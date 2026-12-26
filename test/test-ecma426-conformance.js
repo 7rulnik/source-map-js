@@ -18,7 +18,7 @@
  *   https://github.com/tc39/ecma426/pull/282: mappings at the same generated
  *   position keep their order in `mappings`.
  *
- * Each test links the part of the spec it checks. There are three kinds:
+ * Each test links the part of the spec it checks. There are four kinds:
  *
  * - `todo`: a gap. It fails today without failing the run. Drop `todo` once
  *   the library is fixed. A todo made with `major()` waits for a major
@@ -31,6 +31,9 @@
  * - guard: already conformant, kept to catch regressions.
  * - lock-in: pins current non-conformant behaviour, so that fixing a gap
  *   fails a test as a reminder to drop the matching `todo`.
+ * - deliberate difference: the library doesn't follow the spec on purpose, and
+ *   the comment says why. The name of the test starts with "deliberate
+ *   difference".
  *
  * Where the spec says "optionally report an error", throwing is one of the
  * allowed behaviours (https://tc39.es/ecma426/#sec-optional-errors). Tests
@@ -799,21 +802,21 @@ test('sources are joined to `sourceRoot` and resolved against the map URL', () =
   assert.equal(resolve('/root', '../a.js'), 'https://example.com/a.js');
 });
 
-test(
-  'URL parsing keeps "//" inside a source path',
-  {
-    todo: 'lookups by the string `sources` has today, with one slash, have to keep working',
-  },
-  () => {
-    function resolve(source) {
-      return new SourceMapConsumer(basicMap({ sources: [source] }), MAP_URL)
-        .sources[0];
-    }
-    // Today both lose a slash: .../js/a/b.js and http://y.com/a/b.js.
-    assert.equal(resolve('a//b.js'), 'https://example.com/js/a//b.js');
-    assert.equal(resolve('http://y.com/a//b.js'), 'http://y.com/a//b.js');
-  }
-);
+// URL parsing keeps "//" inside a path. The library turns it into "/", and so
+// does trace-mapping. Keeping it would change `sources` for maps that work
+// today, and the names that callers look sources up by.
+test('deliberate difference: "//" inside a source path becomes "/"', () => {
+  [
+    ['a//b.js', 'https://example.com/js/a/b.js'],
+    ['http://y.com/a//b.js', 'http://y.com/a/b.js'],
+    ['webpack:////home/a.js', 'webpack:///home/a.js'],
+  ].forEach(([source, expected]) => {
+    assert.deepEqual(
+      new SourceMapConsumer(basicMap({ sources: [source] }), MAP_URL).sources,
+      [expected]
+    );
+  });
+});
 
 test('a query and a fragment stay in a source', () => {
   [
@@ -864,7 +867,7 @@ test('the query of the map URL is not part of its path', () => {
 // Not what the spec says, on purpose. In a URL, "#" starts a fragment. But
 // many sources and source roots are file paths, and a directory can be called
 // "C#". By the spec, the paths below would come out wrong.
-test('a "#" is part of the path', () => {
+test('deliberate difference: a "#" is part of the path', () => {
   assert.deepEqual(
     new SourceMapConsumer(
       basicMap({ sourceRoot: '/home/u/C#/dist/', sources: ['../src/a.js'] })
@@ -1012,5 +1015,37 @@ test('a section whose map fails to decode is rejected or skipped', () => {
         ])
       ),
     (mappings) => assert.deepEqual(mappings, [[2, 0, 'a.js', 1, 0, null]])
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 10. Looking up original positions
+//     https://tc39.es/ecma426/#sec-GetOriginalPositions
+//     The spec takes the last mapping at or before the position in the whole
+//     map, even if that mapping is on an earlier line.
+// ---------------------------------------------------------------------------
+
+// The library stays on the line, and so do mozilla/source-map and
+// trace-mapping. The README shows nulls for a line past the end of the map.
+test('deliberate difference: a lookup does not use a mapping from an earlier line', () => {
+  var map = basicMap({ mappings: 'AAAA;;EACA' });
+  [map, indexMap([{ offset: { line: 0, column: 0 }, map: map }])].forEach(
+    (m) => {
+      var consumer = new SourceMapConsumer(m);
+      [
+        [1, 5, 1],
+        [2, 0, null],
+        // Before the first mapping of line 3.
+        [3, 1, null],
+        [3, 2, 2],
+        [4, 0, null],
+      ].forEach(([line, column, expected]) => {
+        assert.equal(
+          consumer.originalPositionFor({ line: line, column: column }).line,
+          expected,
+          line + ':' + column
+        );
+      });
+    }
   );
 });
