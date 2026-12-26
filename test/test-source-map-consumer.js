@@ -5008,8 +5008,17 @@ test('indexed lookups give the same result as a flat map with the same mappings'
   }
   function lookups(map) {
     var consumer = new SourceMapConsumer(map);
-    return [0, 1, 2, 3, 4].map(function (column) {
-      return consumer.originalPositionFor({ line: 1, column: column });
+    return [
+      SourceMapConsumer.GREATEST_LOWER_BOUND,
+      SourceMapConsumer.LEAST_UPPER_BOUND,
+    ].map(function (bias) {
+      return [0, 1, 2, 3, 4].map(function (column) {
+        return consumer.originalPositionFor({
+          line: 1,
+          column: column,
+          bias: bias,
+        });
+      });
     });
   }
   function check(picked, widths) {
@@ -5222,9 +5231,9 @@ test('a broken section does not break indexed lookups in the next one', () => {
 });
 
 test('indexed lookups do not look for an answer past a broken section', () => {
-  // The code before the first mapping of c.js can belong to b.js, so a.js would
-  // be a wrong answer. That's the same when a.js and b.js are in an index map
-  // of their own.
+  // The code around b.js's section can belong to it, so the answer from the
+  // other side of it could be wrong. That's the same when two of the sections
+  // are in an index map of their own.
   var a = section(0, 0, ['a.js'], 'AAAA');
   var b = section(0, 2, ['b.js'], '!');
   var c = section(0, 5, ['c.js'], 'EAAA');
@@ -5235,12 +5244,123 @@ test('indexed lookups do not look for an answer past a broken section', () => {
       c,
     ],
   ].forEach(function (sections) {
+    var consumer = new SourceMapConsumer({ version: 3, sections: sections });
     assert.equal(
-      new SourceMapConsumer({
-        version: 3,
-        sections: sections,
-      }).originalPositionFor({ line: 1, column: 5 }).source,
+      consumer.originalPositionFor({ line: 1, column: 5 }).source,
       null
     );
+    assert.equal(
+      consumer.originalPositionFor({
+        line: 1,
+        column: 1,
+        bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+      }).source,
+      null
+    );
+  });
+});
+
+test('indexed LEAST_UPPER_BOUND lookups stay on the line', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      section(0, 0, ['a.js'], 'AAAA;EAAA'),
+      section(1, 4, ['b.js'], ''),
+      section(1, 6, ['c.js'], 'CAAA;AAAA'),
+      section(3, 0, ['d.js'], 'AAAA'),
+    ],
+  });
+  [
+    [1, 0, 'a.js'],
+    // The next mapping is on line 2.
+    [1, 1, null],
+    [2, 0, 'a.js'],
+    // Over the empty section, to the next one.
+    [2, 3, 'c.js'],
+    [2, 5, 'c.js'],
+    [2, 8, null],
+    [3, 0, 'c.js'],
+    [3, 1, null],
+    [4, 0, 'd.js'],
+    [5, 0, null],
+  ].forEach(function (lookup) {
+    assert.equal(
+      consumer.originalPositionFor({
+        line: lookup[0],
+        column: lookup[1],
+        bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+      }).source,
+      lookup[2],
+      lookup.join(':')
+    );
+  });
+});
+
+test('indexed LEAST_UPPER_BOUND lookups find the first section on the line', () => {
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [section(0, 5, ['a.js'], 'AAAA')],
+  });
+  function source(line, column) {
+    return consumer.originalPositionFor({
+      line: line,
+      column: column,
+      bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+    }).source;
+  }
+  assert.equal(source(1, 0), 'a.js');
+  assert.equal(source(1, 6), null);
+  assert.equal(source(0, 0), null);
+  assert.equal(source(1, -1), null);
+});
+
+test('indexed LEAST_UPPER_BOUND lookups accept a column given as a string', () => {
+  // a.js has a mapping exactly where the section of b.js starts.
+  var consumer = new SourceMapConsumer({
+    version: 3,
+    sections: [
+      section(0, 0, ['a.js'], 'KAAA'),
+      section(0, 5, ['b.js'], 'EAAA'),
+    ],
+  });
+  [5, '5'].forEach(function (column) {
+    assert.equal(
+      consumer.originalPositionFor({
+        line: 1,
+        column: column,
+        bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+      }).source,
+      'a.js'
+    );
+  });
+});
+
+test('a broken section does not break indexed LEAST_UPPER_BOUND lookups in another one', () => {
+  function lookup(first, second, column) {
+    return new SourceMapConsumer({
+      version: 3,
+      sections: [
+        section(0, 0, ['a.js'], first),
+        section(0, 5, ['b.js'], second),
+      ],
+    }).originalPositionFor({
+      line: 1,
+      column: column,
+      bias: SourceMapConsumer.LEAST_UPPER_BOUND,
+    }).source;
+  }
+  // '!' is not a VLQ, and 'ACAA' has a source index outside the sources.
+  ['!', 'ACAA', 'CCAA'].forEach(function (broken) {
+    // a.js has a mapping where the broken section starts.
+    assert.equal(lookup('KAAA', broken, 4), 'a.js');
+    // a.js has nothing at or after the column.
+    assert.equal(lookup('AAAA', broken, 4), null);
+    // The broken section ends where b.js starts.
+    assert.equal(lookup(broken, 'AAAA', 5), 'b.js');
+    assert.equal(lookup(broken, 'EAAA', 5), 'b.js');
+    // The broken section has the position.
+    assert.throws(function () {
+      lookup('AAAA', broken, 5);
+    });
   });
 });
