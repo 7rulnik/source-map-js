@@ -2,4 +2,6 @@
 'source-map-js': patch
 ---
 
-Fix `originalPositionFor()` for index maps (with `sections`) that have several sections on one line: before the first mapping of a section, it returns the last mapping of the sections before it, as ECMA-426 requires. Before, it returned `null`s
+Fix `originalPositionFor()` for source maps with several `sections` on one line: it now also looks in the next section (#182) and in the previous one
+
+Thanks to [@TanishqPratapSingh01](https://github.com/TanishqPratapSingh01), who proposed a fix with tests in #166.
