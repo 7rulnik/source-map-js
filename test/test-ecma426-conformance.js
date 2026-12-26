@@ -826,29 +826,59 @@ test('a query and a fragment stay in a source', () => {
   });
 });
 
-test(
-  'URL parsing keeps "//", "." and ".." after a "?" or "#"',
-  {
-    todo: 'the library treats the query and the fragment as parts of the path',
-  },
-  () => {
+test('URL parsing keeps "//", "." and ".." after a "?"', () => {
+  [
+    // The client of webpack-dev-server 3.
     [
-      // webpack-dev-server's client. Today it loses a slash of "http://".
-      [
-        'webpack:///(webpack)-dev-server/client?http://localhost:8080',
-        'webpack:///(webpack)-dev-server/client?http://localhost:8080',
-      ],
-      // Today .../js/b.
-      ['a.js?x=/../b', 'https://example.com/js/a.js?x=/../b'],
-      ['a.js?x=/./b', 'https://example.com/js/a.js?x=/./b'],
-      ['a.js#x=/../b', 'https://example.com/js/a.js#x=/../b'],
-      ['a.js#//b', 'https://example.com/js/a.js#//b'],
-    ].forEach(([source, expected]) => {
-      var map = basicMap({ sources: [source] });
-      assert.deepEqual(new SourceMapConsumer(map, MAP_URL).sources, [expected]);
-    });
-  }
-);
+      'webpack:///(webpack)-dev-server/client?http://localhost:8080',
+      'webpack:///(webpack)-dev-server/client?http://localhost:8080',
+    ],
+    ['a.js?x=/../b', 'https://example.com/js/a.js?x=/../b'],
+    ['a.js?x=/./b', 'https://example.com/js/a.js?x=/./b'],
+    ['./x/..//a.js?x=//b', 'https://example.com/js/a.js?x=//b'],
+    ['a.js?x#//b', 'https://example.com/js/a.js?x#//b'],
+  ].forEach(([source, expected]) => {
+    var map = basicMap({ sources: [source] });
+    assert.deepEqual(new SourceMapConsumer(map, MAP_URL).sources, [expected]);
+  });
+});
+
+test('the query of the map URL is not part of its path', () => {
+  ['?v=1', '?v=a/b', '?u=https://x.com/y/'].forEach((query) => {
+    var map = basicMap({ sources: ['a.js', '../b.js'] });
+    assert.deepEqual(new SourceMapConsumer(map, MAP_URL + query).sources, [
+      'https://example.com/js/a.js',
+      'https://example.com/b.js',
+    ]);
+  });
+  // A URL without a path.
+  assert.deepEqual(
+    new SourceMapConsumer(
+      basicMap({ sources: ['a.js'] }),
+      'https://example.com?v=a/b'
+    ).sources,
+    ['https://example.com/a.js']
+  );
+});
+
+// Not what the spec says, on purpose. In a URL, "#" starts a fragment. But
+// many sources and source roots are file paths, and a directory can be called
+// "C#". By the spec, the paths below would come out wrong.
+test('a "#" is part of the path', () => {
+  assert.deepEqual(
+    new SourceMapConsumer(
+      basicMap({ sourceRoot: '/home/u/C#/dist/', sources: ['../src/a.js'] })
+    ).sources,
+    ['/home/u/C#/src/a.js']
+  );
+  assert.deepEqual(
+    new SourceMapConsumer(
+      basicMap({ sources: ['../src/a.js'] }),
+      'file:///home/u/C#/dist/a.js.map'
+    ).sources,
+    ['file:///home/u/C#/src/a.js']
+  );
+});
 
 // ---------------------------------------------------------------------------
 // 9. Unrecognized properties

@@ -1977,6 +1977,31 @@ test('computeColumnSpans', () => {
   assert.equal(mappings[1].lastColumn, Infinity);
 });
 
+test('a source with a URL in its query is found by its name', () => {
+  // From webpack-dev-server 3.
+  var name = 'webpack:///(webpack)-dev-server/client?http://localhost:8080';
+  var map = {
+    version: 3,
+    sources: [name],
+    sourcesContent: ['content'],
+    names: [],
+    mappings: 'AAAA',
+  };
+  [map, inOneSection(map)].forEach(function (m) {
+    var consumer = new SourceMapConsumer(m);
+    assert.deepStrictEqual(consumer.sources, [name]);
+    assert.equal(consumer.sourceContentFor(name), 'content');
+    assert.equal(
+      consumer.originalPositionFor({ line: 1, column: 0 }).source,
+      name
+    );
+    assert.equal(
+      consumer.generatedPositionFor({ source: name, line: 1, column: 0 }).line,
+      1
+    );
+  });
+});
+
 test('sourceRoot + originalPositionFor', () => {
   var map = new SourceMapGenerator({
     sourceRoot: 'foo/bar',
