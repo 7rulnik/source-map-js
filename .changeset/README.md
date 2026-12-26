@@ -30,4 +30,8 @@ pnpm changeset:version
 
 This removes the changesets, writes them to `CHANGELOG.md` under the new version and bumps `package.json`. It looks up PR links on GitHub, so it needs a token: it uses `GITHUB_TOKEN`, or `gh auth token` when that is unset.
 
+1. Add a short introduction to `CHANGELOG.md` explaining what changed for users.
+2. Commit the release. Push a `vX.Y.Z` tag that matches the version in `package.json`. After CI passes, GitHub Actions stages the tagged files on npm.
+3. [Review the staged package](https://docs.npmjs.com/staged-publishing/#review-a-staged-package) on npmjs.com. Approve it with two-factor authentication to publish it.
+
 See the [Changesets docs](https://changesets.dev) for everything else.

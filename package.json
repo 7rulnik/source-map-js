@@ -43,7 +43,10 @@
     "Gary Ye <garysye@gmail.com>",
     "Nicolas Lalevée <nicolas.lalevee@hibnet.org>"
   ],
-  "repository": "7rulnik/source-map-js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/7rulnik/source-map-js.git"
+  },
   "main": "./source-map.js",
   "files": [
     "source-map.js",
@@ -68,16 +71,12 @@
   "devDependencies": {
     "@changesets/changelog-github": "2.0.0",
     "@changesets/cli": "3.1.0",
-    "clean-publish": "^3.1.0",
     "doctoc": "^0.15.0",
     "prettier": "3.10.1"
   },
   "prettier": {
     "singleQuote": true,
     "trailingComma": "es5"
-  },
-  "clean-publish": {
-    "cleanDocs": true
   },
   "typings": "source-map.d.ts",
   "packageManager": "pnpm@12.21.0"
