@@ -29,6 +29,43 @@ This is a library to generate and consume the source map format
 
     $ npm install source-map-js
 
+**Replacing a transitive dependency**
+
+If a dependency uses the synchronous `source-map` 0.6 API, you can install
+`source-map-js` under the name it already imports. Keep the override scoped
+to 0.6 so packages that expect the asynchronous 0.7 API keep their own version.
+
+For npm, add this to the root `package.json`:
+
+```json
+{
+  "overrides": {
+    "source-map@0.6.x": "npm:source-map-js@^1"
+  }
+}
+```
+
+For Yarn 4, match the range requested by the dependency in the root
+`package.json`. This example matches a request for `^0.6.0`:
+
+```json
+{
+  "resolutions": {
+    "source-map@npm:^0.6.0": "npm:source-map-js@^1"
+  }
+}
+```
+
+For pnpm 11, add this to the root `pnpm-workspace.yaml`:
+
+```yaml
+overrides:
+  "source-map@0.6.x": "npm:source-map-js@^1"
+```
+
+Run your package manager's install command again, check the lockfile for
+the alias and run your tests.
+
 <!-- ## Use on the Web
 
     <script src="https://raw.githubusercontent.com/mozilla/source-map/master/dist/source-map.min.js" defer></script> -->
